@@ -13,6 +13,7 @@ import {
   RefreshControl,
   KeyboardAvoidingView,
   Platform,
+  Linking,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
@@ -48,6 +49,8 @@ interface BookingRequest {
   scheduled_checkin: string;
   scheduled_checkout: string;
   total_fee: number;
+  rating?: number;
+  review_comment?: string;
   booking_status: string;
 }
 
@@ -62,6 +65,9 @@ export default function HostScreen() {
   const [spots, setSpots] = useState<ParkingSpot[]>([]);
   const [pendingBookings, setPendingBookings] = useState<BookingRequest[]>([]);
   const [activeBookings, setActiveBookings] = useState<BookingRequest[]>([]);
+  const [completedBookings, setCompletedBookings] = useState<BookingRequest[]>(
+    [],
+  );
   const [totalEarnings, setTotalEarnings] = useState<number>(0);
 
   // Add / Edit Spot Modal State
@@ -106,7 +112,7 @@ export default function HostScreen() {
       const mySpots: ParkingSpot[] = spotsRes.data?.spots || [];
       setSpots(mySpots);
 
-      // Fetch bookings to filter requests and compute earnings
+      // Fetch bookings to filter requests, reviews, and compute earnings
       const bookingsRes = await api.get('/bookings');
       const allBookings: BookingRequest[] = bookingsRes.data?.bookings || [];
 
@@ -123,9 +129,15 @@ export default function HostScreen() {
       );
       setActiveBookings(active);
 
-      const earnings = myBookings
-        .filter((b) => b.booking_status === 'Completed')
-        .reduce((sum, b) => sum + (Number(b.total_fee) || 0), 0);
+      const completed = myBookings.filter(
+        (b) => b.booking_status === 'Completed',
+      );
+      setCompletedBookings(completed);
+
+      const earnings = completed.reduce(
+        (sum, b) => sum + (Number(b.total_fee) || 0),
+        0,
+      );
       setTotalEarnings(earnings);
     } catch (error: any) {
       console.warn('Failed to load host dashboard:', error.message);
@@ -142,6 +154,11 @@ export default function HostScreen() {
   const onRefresh = () => {
     setRefreshing(true);
     loadHostData();
+  };
+
+  const handleCallPhone = (phone?: string) => {
+    if (!phone) return;
+    Linking.openURL(`tel:${phone.replace(/\s+/g, '')}`);
   };
 
   // Center mini-map on host's current GPS when opening Add New Space
@@ -382,6 +399,15 @@ export default function HostScreen() {
     router.replace('/' as any);
   };
 
+  const ratedBookings = completedBookings.filter((b) => (b.rating ?? 0) > 0);
+  const avgRating =
+    ratedBookings.length > 0
+      ? (
+          ratedBookings.reduce((sum, b) => sum + Number(b.rating || 0), 0) /
+          ratedBookings.length
+        ).toFixed(1)
+      : null;
+
   if (loading) {
     return (
       <View className="flex-1 justify-center items-center bg-[#0B0F19]">
@@ -454,11 +480,21 @@ export default function HostScreen() {
           </View>
         )}
 
-        {/* 1. Net Earnings Card */}
+        {/* 1. Net Earnings & Rating Card */}
         <View className="bg-[#1A2235] p-6 rounded-3xl border border-gray-800 mb-6 shadow-xl">
-          <Text className="text-gray-400 text-xs font-semibold uppercase tracking-wider">
-            Total Net Earnings
-          </Text>
+          <View className="flex-row items-center justify-between">
+            <Text className="text-gray-400 text-xs font-semibold uppercase tracking-wider">
+              Total Net Earnings
+            </Text>
+            <View className="bg-amber-500/15 px-2.5 py-1 rounded-full border border-amber-500/30">
+              <Text className="text-amber-400 text-[11px] font-bold">
+                ★{' '}
+                {avgRating
+                  ? `${avgRating} (${ratedBookings.length})`
+                  : 'New Host'}
+              </Text>
+            </View>
+          </View>
           <View className="flex-row items-baseline gap-2 mt-2">
             <Text className="text-3xl font-extrabold text-[#10B981]">
               Rs. {totalEarnings.toLocaleString()}
@@ -616,9 +652,23 @@ export default function HostScreen() {
                     </View>
                   </View>
 
-                  <Text className="text-gray-400 text-xs mb-3">
-                    Phone: {b.driver_id?.phone_number || 'N/A'}
-                  </Text>
+                  <View className="flex-row items-center justify-between mb-3">
+                    <Text className="text-gray-400 text-xs">
+                      Phone: {b.driver_id?.phone_number || 'N/A'}
+                    </Text>
+                    {!!b.driver_id?.phone_number && (
+                      <TouchableOpacity
+                        onPress={() =>
+                          handleCallPhone(b.driver_id?.phone_number)
+                        }
+                        className="bg-[#10B981]/15 px-2.5 py-1 rounded-lg border border-[#10B981]/40"
+                      >
+                        <Text className="text-[#10B981] text-[11px] font-bold">
+                          📞 Call
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
 
                   {/* Accept / Decline Action Buttons */}
                   <View className="flex-row gap-2 pt-2 border-t border-gray-800">
@@ -647,7 +697,7 @@ export default function HostScreen() {
         </View>
 
         {/* 4. Active & Upcoming Sessions Section */}
-        <View className="mb-10">
+        <View className="mb-6">
           <Text className="text-white text-base font-bold uppercase tracking-wider mb-3">
             Active & Upcoming ({activeBookings.length})
           </Text>
@@ -692,19 +742,75 @@ export default function HostScreen() {
                         </Text>
                       </View>
                     </View>
-                    <Text className="text-gray-400 text-xs">
-                      Phone: {b.driver_id?.phone_number || 'N/A'} • Est. Rs.{' '}
-                      {b.total_fee}
-                    </Text>
+                    <View className="flex-row items-center justify-between mt-1">
+                      <Text className="text-gray-400 text-xs">
+                        Phone: {b.driver_id?.phone_number || 'N/A'} • Est. Rs.{' '}
+                        {b.total_fee}
+                      </Text>
+                      {!!b.driver_id?.phone_number && (
+                        <TouchableOpacity
+                          onPress={() =>
+                            handleCallPhone(b.driver_id?.phone_number)
+                          }
+                          className="bg-[#10B981]/15 px-2.5 py-1 rounded-lg border border-[#10B981]/40"
+                        >
+                          <Text className="text-[#10B981] text-[11px] font-bold">
+                            📞 Call
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
                   </View>
                 );
               })}
             </View>
           )}
         </View>
+
+        {/* 5. Recent Driver Reviews Section */}
+        <View className="mb-10">
+          <Text className="text-white text-base font-bold uppercase tracking-wider mb-3">
+            Driver Reviews ({completedBookings.length})
+          </Text>
+
+          {completedBookings.length === 0 ? (
+            <View className="bg-[#1A2235]/60 p-5 rounded-2xl border border-gray-800 items-center">
+              <Text className="text-gray-400 text-xs">
+                No completed sessions or reviews yet.
+              </Text>
+            </View>
+          ) : (
+            <View className="space-y-3">
+              {completedBookings.slice(0, 5).map((b) => (
+                <View
+                  key={b._id}
+                  className="bg-[#1A2235] p-4 rounded-2xl border border-gray-800"
+                >
+                  <View className="flex-row items-center justify-between mb-1">
+                    <Text className="text-white font-bold text-sm">
+                      {b.driver_id?.full_name || 'Driver'}
+                    </Text>
+                    <Text className="text-amber-400 text-xs font-bold">
+                      ★ {b.rating || 5}.0
+                    </Text>
+                  </View>
+                  <Text className="text-gray-400 text-xs">
+                    {b.spot_id?.street_address || 'Your Driveway'} • Rs.{' '}
+                    {b.total_fee}
+                  </Text>
+                  {!!b.review_comment && (
+                    <Text className="text-gray-200 text-xs italic mt-2 bg-[#0B0F19] p-2.5 rounded-xl border border-gray-800">
+                      "{b.review_comment}"
+                    </Text>
+                  )}
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
       </ScrollView>
 
-      {/* 5. "Add / Edit Space" Modal with Interactive Map Pin-Drop */}
+      {/* 6. "Add / Edit Space" Modal with Interactive Map Pin-Drop */}
       <Modal visible={showAddModal} animationType="slide" transparent>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
