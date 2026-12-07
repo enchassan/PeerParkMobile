@@ -47,8 +47,10 @@ interface Booking {
   rating?: number;
   review_comment?: string;
   payment_gateway?: string;
+  transaction_id?: string;
   booking_status:
     | 'Pending'
+    | 'Awaiting_Payment'
     | 'Confirmed'
     | 'Active_Parking'
     | 'Completed'
@@ -65,17 +67,21 @@ export default function BookingsScreen() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [currentUserId, setCurrentUserId] = useState<string>('');
 
   // Timer State
   const [secondsElapsed, setSecondsElapsed] = useState<number>(0);
   const [activeSession, setActiveSession] = useState<Booking | null>(null);
 
-  // Checkout Modal State
+  // Escrow Payment Authorization Modal State (FR-14 / FR-15)
+  const [payModalBooking, setPayModalBooking] = useState<Booking | null>(null);
+  const [payGateway, setPayGateway] = useState<PaymentGateway>('EasyPaisa');
+  const [walletNumber, setWalletNumber] = useState<string>('');
+  const [mpin, setMpin] = useState<string>('');
+  const [authorizingEscrow, setAuthorizingEscrow] = useState<boolean>(false);
+
+  // Checkout Modal State (FR-13 / FR-18)
   const [showCheckoutModal, setShowCheckoutModal] = useState<boolean>(false);
   const [checkoutBooking, setCheckoutBooking] = useState<Booking | null>(null);
-  const [selectedGateway, setSelectedGateway] =
-    useState<PaymentGateway>('EasyPaisa');
   const [rating, setRating] = useState<number>(5);
   const [reviewComment, setReviewComment] = useState<string>('');
   const [processingPayment, setProcessingPayment] = useState<boolean>(false);
@@ -89,7 +95,6 @@ export default function BookingsScreen() {
       const storedUserData = await storage.getItem('userData');
       const user = storedUserData ? JSON.parse(storedUserData) : null;
       const uid = user?._id || user?.id || '';
-      setCurrentUserId(uid);
 
       const response = await api.get('/bookings');
       const allBookings: Booking[] = response.data?.bookings || [];
@@ -124,6 +129,7 @@ export default function BookingsScreen() {
   useEffect(() => {
     loadBookings();
   }, [loadBookings]);
+
   useEffect(() => {
     let activeSocket: any = null;
 
@@ -173,9 +179,9 @@ export default function BookingsScreen() {
     const hrs = Math.floor(totalSeconds / 3600);
     const mins = Math.floor((totalSeconds % 3600) / 60);
     const secs = totalSeconds % 60;
-    return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs
+    return `${hrs.toString().padStart(2, '0')}:${mins
       .toString()
-      .padStart(2, '0')}`;
+      .padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
   const handleGetDirections = (booking: Booking) => {
@@ -194,6 +200,7 @@ export default function BookingsScreen() {
         : `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
     Linking.openURL(url);
   };
+
   const handleCallPhone = (phone?: string) => {
     if (!phone) return;
     Linking.openURL(`tel:${phone.replace(/\s+/g, '')}`);
@@ -204,7 +211,46 @@ export default function BookingsScreen() {
     loadBookings();
   };
 
-  // 3. Driver Check-In Trigger (Starts timer immediately at 00:00:00)
+  // 3. Authorize M-Wallet Payment & Lock Escrow (FR-14 / FR-15)
+  const handleAuthorizeEscrow = async () => {
+    if (!payModalBooking) return;
+    if (!walletNumber.trim() || !mpin.trim()) {
+      Alert.alert(
+        'Wallet Details Required',
+        'Enter your JazzCash/EasyPaisa mobile number and 4-digit M-PIN.',
+      );
+      return;
+    }
+
+    setAuthorizingEscrow(true);
+    try {
+      const res = await api.post(`/bookings/${payModalBooking._id}/pay`, {
+        payment_gateway: payGateway,
+        wallet_number: walletNumber.trim(),
+        mpin: mpin.trim(),
+      });
+
+      const txn = res.data?.payment?.transaction_id || '';
+      setPayModalBooking(null);
+      setWalletNumber('');
+      setMpin('');
+      setTab('active');
+      await loadBookings();
+
+      Alert.alert(
+        'Escrow Locked!',
+        `Rs. ${payModalBooking.total_fee} authorized via ${payGateway} (${txn}). Your booking is now Confirmed—you can navigate and Check-In on arrival.`,
+      );
+    } catch (error: any) {
+      const msg =
+        error.response?.data?.message || 'Payment authorization failed.';
+      Alert.alert('Payment Error', msg);
+    } finally {
+      setAuthorizingEscrow(false);
+    }
+  };
+
+  // 4. Driver Check-In Trigger
   const handleCheckIn = async (bookingId: string) => {
     try {
       setSecondsElapsed(0);
@@ -225,42 +271,34 @@ export default function BookingsScreen() {
       );
     } catch (error: any) {
       const msg = error.response?.data?.message || 'Could not check in.';
-      if (Platform.OS === 'web') {
-        window.alert(msg);
-      } else {
-        Alert.alert('Check-In Notice', msg);
-      }
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Check-In Notice', msg);
     }
   };
 
-  // 4. Cancel Pending or Confirmed Booking
+  // 5. Cancel Booking
   const handleCancelBooking = (bookingId: string) => {
     const performCancel = async () => {
       try {
-        await api.patch(`/bookings/${bookingId}/cancel`);
+        const res = await api.patch(`/bookings/${bookingId}/cancel`);
         await loadBookings();
-        if (Platform.OS === 'web') {
-          window.alert('Booking cancelled.');
-        } else {
-          Alert.alert('Cancelled', 'Your booking has been cancelled.');
-        }
+        const msg = res.data?.message || 'Your booking has been cancelled.';
+        if (Platform.OS === 'web') window.alert(msg);
+        else Alert.alert('Cancelled', msg);
       } catch (error: any) {
         const msg =
           error.response?.data?.message || 'Could not cancel booking.';
-        if (Platform.OS === 'web') {
-          window.alert(msg);
-        } else {
-          Alert.alert('Cancel Error', msg);
-        }
+        if (Platform.OS === 'web') window.alert(msg);
+        else Alert.alert('Cancel Error', msg);
       }
     };
 
     if (Platform.OS === 'web') {
-      if (window.confirm('Cancel this booking request?')) performCancel();
+      if (window.confirm('Cancel this booking?')) performCancel();
     } else {
       Alert.alert(
         'Cancel Booking',
-        'Are you sure you want to cancel this reservation?',
+        'Are you sure you want to cancel this reservation? Any locked escrow will be refunded.',
         [
           { text: 'Keep Booking', style: 'cancel' },
           { text: 'Yes, Cancel', style: 'destructive', onPress: performCancel },
@@ -269,12 +307,12 @@ export default function BookingsScreen() {
     }
   };
 
-  // 5. Open Checkout Modal with Real-Time Overstay Calculation
+  // 6. Open Checkout Modal with Real-Time Overstay Preview
   const handleCheckOut = (booking: Booking) => {
     const scheduledEnd = new Date(booking.scheduled_checkout).getTime();
     const now = Date.now();
-    const GRACE_PERIOD_MS = 5 * 60 * 1000; // 5 min courtesy grace period
-    const PENALTY_RATE = 100; // Rs. 100/hr
+    const GRACE_PERIOD_MS = 5 * 60 * 1000;
+    const PENALTY_RATE = 100;
 
     let overstayHours = 0;
     let overstayFee = 0;
@@ -284,31 +322,35 @@ export default function BookingsScreen() {
       overstayFee = overstayHours * PENALTY_RATE;
     }
 
-    const calculatedBooking = {
+    setCheckoutBooking({
       ...booking,
       overstay_hours: overstayHours,
       overstay_fee: overstayFee,
       total_fee: (booking.total_fee || 0) + overstayFee,
-    };
-
-    setCheckoutBooking(calculatedBooking);
+    });
     setShowCheckoutModal(true);
   };
 
-  // 6. Final Payment & Rating Settlement
-  const handleConfirmPayment = async () => {
+  // 7. Final Checkout, Escrow Settlement & Host Rating
+  const handleConfirmCheckout = async () => {
     if (!checkoutBooking) return;
 
     setProcessingPayment(true);
     try {
-      await api.patch(`/bookings/${checkoutBooking._id}/checkout`, {
+      const res = await api.patch(`/bookings/${checkoutBooking._id}/checkout`, {
         rating,
         review_comment: reviewComment.trim(),
-        payment_gateway: selectedGateway,
+        payment_gateway: checkoutBooking.payment_gateway || 'EasyPaisa',
       });
 
+      const serverFee =
+        res.data?.booking?.total_fee ?? checkoutBooking.total_fee;
+      const gateway =
+        res.data?.booking?.payment_gateway ||
+        checkoutBooking.payment_gateway ||
+        'EasyPaisa';
+
       setShowCheckoutModal(false);
-      const fee = checkoutBooking.total_fee;
       setCheckoutBooking(null);
       setActiveSession(null);
       setRating(5);
@@ -317,27 +359,22 @@ export default function BookingsScreen() {
 
       await loadBookings();
 
-      const successMessage = `Payment Complete!\nRs. ${fee} authorized via ${selectedGateway}. Rating of ${rating} stars saved!`;
-      if (Platform.OS === 'web') {
-        window.alert(successMessage);
-      } else {
-        Alert.alert('Payment Complete!', successMessage);
-      }
+      const successMessage = `Session Complete!\nEscrow settled for Rs. ${serverFee} via ${gateway}. Your ${rating}-star rating was saved!`;
+      if (Platform.OS === 'web') window.alert(successMessage);
+      else Alert.alert('Escrow Disbursed!', successMessage);
     } catch (err: any) {
       const msg = err.response?.data?.message || 'Failed to complete checkout.';
-      if (Platform.OS === 'web') {
-        window.alert('Checkout Error: ' + msg);
-      } else {
-        Alert.alert('Checkout Error', msg);
-      }
+      if (Platform.OS === 'web') window.alert('Checkout Error: ' + msg);
+      else Alert.alert('Checkout Error', msg);
     } finally {
       setProcessingPayment(false);
     }
   };
 
-  const activeList = bookings.filter(
-    (b) =>
-      b.booking_status === 'Confirmed' || b.booking_status === 'Active_Parking',
+  const activeList = bookings.filter((b) =>
+    ['Awaiting_Payment', 'Confirmed', 'Active_Parking'].includes(
+      b.booking_status,
+    ),
   );
   const pendingList = bookings.filter((b) => b.booking_status === 'Pending');
   const completedList = bookings.filter((b) =>
@@ -419,7 +456,7 @@ export default function BookingsScreen() {
             />
           }
         >
-          {/* TAB 1: ACTIVE BOOKINGS */}
+          {/* TAB 1: ACTIVE & AWAITING PAYMENT */}
           {tab === 'active' && (
             <View className="space-y-4">
               {activeList.length === 0 ? (
@@ -438,30 +475,44 @@ export default function BookingsScreen() {
                 </View>
               ) : (
                 activeList.map((b) => {
+                  const isAwaitingPayment =
+                    b.booking_status === 'Awaiting_Payment';
                   const isParkingNow = b.booking_status === 'Active_Parking';
 
                   return (
                     <View
                       key={b._id}
-                      className="bg-[#1A2235] p-5 rounded-3xl border border-gray-800 shadow-xl"
+                      className={`bg-[#1A2235] p-5 rounded-3xl border shadow-xl ${
+                        isAwaitingPayment
+                          ? 'border-amber-500/50'
+                          : 'border-gray-800'
+                      }`}
                     >
                       <View className="flex-row items-center justify-between mb-3">
                         <View className="flex-row items-center gap-2">
                           <View
                             className={`h-2.5 w-2.5 rounded-full ${
-                              isParkingNow
-                                ? 'bg-sky-400 animate-pulse'
-                                : 'bg-emerald-400'
+                              isAwaitingPayment
+                                ? 'bg-amber-400'
+                                : isParkingNow
+                                  ? 'bg-sky-400'
+                                  : 'bg-emerald-400'
                             }`}
                           />
                           <Text
                             className={`text-xs font-bold uppercase tracking-wider ${
-                              isParkingNow ? 'text-sky-400' : 'text-emerald-400'
+                              isAwaitingPayment
+                                ? 'text-amber-400'
+                                : isParkingNow
+                                  ? 'text-sky-400'
+                                  : 'text-emerald-400'
                             }`}
                           >
-                            {isParkingNow
-                              ? 'Active Parking'
-                              : 'Confirmed Booking'}
+                            {isAwaitingPayment
+                              ? 'Host Approved • Pay to Confirm'
+                              : isParkingNow
+                                ? 'Active Parking'
+                                : 'Confirmed • Escrow Locked'}
                           </Text>
                         </View>
 
@@ -513,7 +564,26 @@ export default function BookingsScreen() {
 
                       {/* Action Triggers */}
                       <View className="mt-4 pt-4 border-t border-gray-800 flex-row gap-2">
-                        {!isParkingNow ? (
+                        {isAwaitingPayment ? (
+                          <>
+                            <TouchableOpacity
+                              onPress={() => setPayModalBooking(b)}
+                              className="flex-1 bg-amber-400 py-3.5 rounded-xl items-center"
+                            >
+                              <Text className="text-[#0B0F19] font-extrabold text-sm">
+                                💳 Authorize Payment (Rs. {b.total_fee})
+                              </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              onPress={() => handleCancelBooking(b._id)}
+                              className="bg-rose-500/15 px-3.5 py-3.5 rounded-xl items-center border border-rose-500/30"
+                            >
+                              <Text className="text-rose-400 font-bold text-sm">
+                                Cancel
+                              </Text>
+                            </TouchableOpacity>
+                          </>
+                        ) : !isParkingNow ? (
                           <>
                             <TouchableOpacity
                               onPress={() => handleGetDirections(b)}
@@ -546,7 +616,7 @@ export default function BookingsScreen() {
                             className="flex-1 bg-rose-500 py-3.5 rounded-xl items-center"
                           >
                             <Text className="text-white font-bold text-sm">
-                              Check-Out & Pay
+                              Check-Out &amp; Settle Escrow
                             </Text>
                           </TouchableOpacity>
                         )}
@@ -615,7 +685,7 @@ export default function BookingsScreen() {
             </View>
           )}
 
-          {/* TAB 3: COMPLETED BOOKINGS - Tap to view invoice */}
+          {/* TAB 3: COMPLETED BOOKINGS */}
           {tab === 'completed' && (
             <View className="space-y-4">
               {completedList.length === 0 ? (
@@ -691,7 +761,116 @@ export default function BookingsScreen() {
         </ScrollView>
       </View>
 
-      {/* 6. Checkout & Invoice Settlement Modal with Overstay Penalty */}
+      {/* 6. M-Wallet Escrow Authorization Modal (FR-14 / FR-15) */}
+      <Modal visible={!!payModalBooking} animationType="slide" transparent>
+        <View className="flex-1 justify-end bg-black/75">
+          <View className="bg-[#1A2235] p-6 rounded-t-3xl border-t border-gray-800">
+            <View className="flex-row justify-between items-center mb-4">
+              <View>
+                <Text className="text-xs uppercase tracking-wider text-amber-400 font-bold">
+                  Escrow Payment Gateway
+                </Text>
+                <Text className="text-white text-xl font-extrabold">
+                  Authorize M-Wallet Hold
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setPayModalBooking(null)}>
+                <Text className="text-gray-400 text-lg font-bold">✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View className="bg-[#0B0F19] p-4 rounded-2xl border border-gray-800 mb-4 flex-row justify-between items-center">
+              <View className="flex-1 pr-2">
+                <Text className="text-gray-400 text-xs">Parking Spot</Text>
+                <Text
+                  className="text-white text-sm font-bold"
+                  numberOfLines={1}
+                >
+                  {payModalBooking?.spot_id?.street_address}
+                </Text>
+              </View>
+              <View className="items-end">
+                <Text className="text-gray-400 text-xs">Escrow Amount</Text>
+                <Text className="text-[#10B981] text-xl font-extrabold">
+                  Rs. {payModalBooking?.total_fee}
+                </Text>
+              </View>
+            </View>
+
+            <Text className="text-gray-300 text-xs font-semibold uppercase mb-2">
+              Select Mobile Wallet
+            </Text>
+            <View className="flex-row gap-3 mb-4">
+              {(['JazzCash', 'EasyPaisa'] as PaymentGateway[]).map((gw) => (
+                <TouchableOpacity
+                  key={gw}
+                  onPress={() => setPayGateway(gw)}
+                  className={`flex-1 py-3 rounded-xl items-center border ${
+                    payGateway === gw
+                      ? 'border-[#10B981] bg-[#10B981]/15'
+                      : 'border-gray-800 bg-[#0B0F19]'
+                  }`}
+                >
+                  <Text
+                    className={`font-bold text-sm ${
+                      payGateway === gw ? 'text-[#10B981]' : 'text-gray-400'
+                    }`}
+                  >
+                    {gw}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text className="text-gray-400 text-xs mb-1">
+              {payGateway} Account Number
+            </Text>
+            <TextInput
+              value={walletNumber}
+              onChangeText={setWalletNumber}
+              placeholder="03001234567"
+              placeholderTextColor="#6B7280"
+              keyboardType="phone-pad"
+              className="bg-[#0B0F19] text-white px-4 py-3 rounded-xl border border-gray-800 mb-3"
+            />
+
+            <Text className="text-gray-400 text-xs mb-1">
+              Account M-PIN (4–5 digits)
+            </Text>
+            <TextInput
+              value={mpin}
+              onChangeText={setMpin}
+              placeholder="••••"
+              placeholderTextColor="#6B7280"
+              keyboardType="number-pad"
+              secureTextEntry
+              maxLength={5}
+              className="bg-[#0B0F19] text-white px-4 py-3 rounded-xl border border-gray-800 mb-4"
+            />
+
+            <Text className="text-gray-500 text-[11px] mb-4">
+              Funds are held securely in PeerPark Escrow and released to the
+              host only after you Check-Out.
+            </Text>
+
+            <TouchableOpacity
+              onPress={handleAuthorizeEscrow}
+              disabled={authorizingEscrow}
+              className="w-full bg-[#10B981] py-4 rounded-xl items-center"
+            >
+              {authorizingEscrow ? (
+                <ActivityIndicator color="#0B0F19" />
+              ) : (
+                <Text className="text-[#0B0F19] font-extrabold text-base">
+                  Authorize &amp; Lock Escrow (Rs. {payModalBooking?.total_fee})
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* 7. Checkout & Rating Modal */}
       <Modal visible={showCheckoutModal} animationType="slide" transparent>
         <View className="flex-1 justify-end bg-black/75">
           <View className="bg-[#1A2235] p-6 rounded-t-3xl border-t border-gray-800">
@@ -703,14 +882,13 @@ export default function BookingsScreen() {
                 Parking Complete
               </Text>
               <Text className="text-gray-400 text-xs mt-1">
-                Please review your invoice and authorize payment.
+                Review your final summary to release escrow payout.
               </Text>
             </View>
 
-            {/* Invoice Breakdown Card with Dynamic Overstay Penalty */}
             <View className="bg-[#0B0F19] p-4 rounded-2xl border border-gray-800 mb-5">
               <Text className="text-gray-400 text-xs font-semibold uppercase mb-3">
-                Invoice Summary
+                Escrow Settlement Summary
               </Text>
 
               <View className="flex-row justify-between mb-2">
@@ -720,7 +898,6 @@ export default function BookingsScreen() {
                 </Text>
               </View>
 
-              {/* Dynamic Overstay Line */}
               {(checkoutBooking?.overstay_fee ?? 0) > 0 && (
                 <View className="flex-row justify-between mb-2 bg-amber-500/10 p-2 rounded-lg border border-amber-500/30">
                   <Text className="text-amber-400 text-xs font-semibold">
@@ -734,43 +911,16 @@ export default function BookingsScreen() {
               )}
 
               <View className="flex-row justify-between pt-3 border-t border-gray-800 items-baseline">
-                <Text className="text-white font-bold text-sm">Total Cost</Text>
+                <Text className="text-white font-bold text-sm">
+                  Final Settlement
+                </Text>
                 <Text className="text-[#10B981] font-extrabold text-2xl">
-                  Rs. {checkoutBooking?.total_fee || 300}
+                  Rs. {checkoutBooking?.total_fee || 0}
                 </Text>
               </View>
             </View>
 
-            {/* Mobile Wallet Selector */}
-            <Text className="text-gray-300 text-xs font-semibold uppercase mb-2">
-              Pay With Mobile Wallet
-            </Text>
-            <View className="flex-row gap-3 mb-5">
-              {(['JazzCash', 'EasyPaisa'] as PaymentGateway[]).map((gw) => (
-                <TouchableOpacity
-                  key={gw}
-                  onPress={() => setSelectedGateway(gw)}
-                  className={`flex-1 py-3 rounded-xl items-center border ${
-                    selectedGateway === gw
-                      ? 'border-[#10B981] bg-[#10B981]/15'
-                      : 'border-gray-800 bg-[#0B0F19]'
-                  }`}
-                >
-                  <Text
-                    className={`font-bold text-sm ${
-                      selectedGateway === gw
-                        ? 'text-[#10B981]'
-                        : 'text-gray-400'
-                    }`}
-                  >
-                    {gw}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            {/* Interactive Star Rating */}
-            <View className="items-center mb-6">
+            <View className="items-center mb-5">
               <Text className="text-gray-400 text-xs mb-2">
                 Rate your Host ({rating} Stars)
               </Text>
@@ -787,7 +937,6 @@ export default function BookingsScreen() {
               </View>
             </View>
 
-            {/* Optional Review Comment */}
             <TextInput
               value={reviewComment}
               onChangeText={setReviewComment}
@@ -799,9 +948,8 @@ export default function BookingsScreen() {
               style={{ minHeight: 64, textAlignVertical: 'top' }}
             />
 
-            {/* Confirm & Pay CTA */}
             <TouchableOpacity
-              onPress={handleConfirmPayment}
+              onPress={handleConfirmCheckout}
               disabled={processingPayment}
               className="w-full bg-[#10B981] py-4 rounded-xl items-center active:opacity-90"
             >
@@ -809,7 +957,7 @@ export default function BookingsScreen() {
                 <ActivityIndicator color="#0B0F19" />
               ) : (
                 <Text className="text-[#0B0F19] font-extrabold text-base">
-                  Confirm & Pay (Rs. {checkoutBooking?.total_fee || 300})
+                  Complete Check-Out &amp; Release Escrow
                 </Text>
               )}
             </TouchableOpacity>
@@ -817,12 +965,11 @@ export default function BookingsScreen() {
         </View>
       </Modal>
 
-      {/* 7. Official Digital Invoice Modal (FR-16) */}
+      {/* 8. Official Digital Invoice Modal (FR-16) */}
       <Modal visible={!!selectedInvoice} animationType="slide" transparent>
         <View className="flex-1 justify-end bg-black/80">
           <View className="bg-[#1A2235] p-6 rounded-t-3xl border-t border-gray-800 max-h-[90%]">
             <ScrollView showsVerticalScrollIndicator={false}>
-              {/* Receipt Header */}
               <View className="items-center pb-4 border-b border-gray-800 mb-4">
                 <View className="flex-row items-center gap-2 mb-1">
                   <View className="h-2.5 w-2.5 rounded-full bg-[#10B981]" />
@@ -834,18 +981,18 @@ export default function BookingsScreen() {
                   Official Session Receipt
                 </Text>
                 <Text className="text-gray-400 text-xs mt-1">
-                  Invoice #{selectedInvoice?._id.slice(-6).toUpperCase()}
+                  Txn ID:{' '}
+                  {selectedInvoice?.transaction_id ||
+                    `INV-${selectedInvoice?._id.slice(-6).toUpperCase()}`}
                 </Text>
 
-                {/* Settled Badge */}
                 <View className="mt-2 bg-[#10B981]/20 px-3 py-1 rounded-full border border-[#10B981]/40 flex-row items-center gap-1.5">
                   <Text className="text-[#10B981] text-[11px] font-extrabold">
-                    ✓ PAID & ESCROW DISBURSED
+                    ✓ PAID &amp; ESCROW DISBURSED
                   </Text>
                 </View>
               </View>
 
-              {/* Space & Host Metadata */}
               <View className="bg-[#0B0F19] p-4 rounded-2xl border border-gray-800 mb-4 space-y-2">
                 <View className="flex-row justify-between">
                   <Text className="text-gray-400 text-xs">Parking Space</Text>
@@ -881,7 +1028,6 @@ export default function BookingsScreen() {
                 </View>
               </View>
 
-              {/* Itemized Fee Breakdown Table */}
               <View className="bg-[#0B0F19] p-4 rounded-2xl border border-gray-800 mb-6">
                 <Text className="text-gray-400 text-xs font-semibold uppercase mb-3">
                   Itemized Fee Breakdown
@@ -894,7 +1040,6 @@ export default function BookingsScreen() {
                   </Text>
                 </View>
 
-                {/* Overstay Line Item if applicable */}
                 {(selectedInvoice?.overstay_fee ?? 0) > 0 ? (
                   <View className="flex-row justify-between mb-2">
                     <Text className="text-amber-400 text-xs">
@@ -926,7 +1071,6 @@ export default function BookingsScreen() {
                 </View>
               </View>
 
-              {/* Close Button */}
               <TouchableOpacity
                 onPress={() => setSelectedInvoice(null)}
                 className="w-full bg-[#10B981] py-4 rounded-xl items-center active:opacity-90 mb-4"
