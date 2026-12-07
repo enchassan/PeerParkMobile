@@ -8,6 +8,8 @@ import {
   Alert,
   Modal,
   StyleSheet,
+  Image,
+  ScrollView,
 } from 'react-native';
 import MapView, { Marker, UrlTile, Polyline, Region } from 'react-native-maps';
 import * as Location from 'expo-location';
@@ -15,7 +17,6 @@ import { useRouter } from 'expo-router';
 import { storage } from '../services/storage';
 import axios from 'axios';
 import api from '../services/api';
-
 interface Host {
   _id: string;
   full_name: string;
@@ -36,6 +37,8 @@ interface ParkingSpot {
     coordinates: [number, number]; // [longitude, latitude]
   };
   host_id?: Host;
+  spot_images?: string[];
+  availability?: { days: string[]; start_hour: number; end_hour: number };
 }
 
 interface RouteMeta {
@@ -513,6 +516,31 @@ export default function ExploreScreen() {
       {selectedSpot && (
         <View style={styles.bottomSheetContainer}>
           <View style={styles.bottomSheetCard}>
+            {selectedSpot.spot_images &&
+              selectedSpot.spot_images.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ marginBottom: 10 }}
+                >
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    {selectedSpot.spot_images.map((url, idx) => (
+                      <Image
+                        key={idx}
+                        source={{ uri: url }}
+                        style={{
+                          width: 120,
+                          height: 76,
+                          borderRadius: 12,
+                          borderWidth: 1,
+                          borderColor: '#374151',
+                        }}
+                        resizeMode="cover"
+                      />
+                    ))}
+                  </View>
+                </ScrollView>
+              )}
             {/* Spot Header */}
             <View style={styles.spotHeaderRow}>
               <View style={{ flex: 1, paddingRight: 12 }}>

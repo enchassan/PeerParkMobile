@@ -14,18 +14,28 @@ import {
   KeyboardAvoidingView,
   Platform,
   Linking,
+  Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
+import * as ImagePicker from 'expo-image-picker';
 import axios from 'axios';
 import { storage } from '../services/storage';
 import api from '../services/api';
+
+interface SpotAvailability {
+  days: string[];
+  start_hour: number;
+  end_hour: number;
+}
 
 interface ParkingSpot {
   _id: string;
   street_address: string;
   special_instructions?: string;
   hourly_rate: number;
+  spot_images?: string[];
+  availability?: SpotAvailability;
   is_active: boolean;
   spot_status: string;
   location: {
@@ -53,6 +63,14 @@ interface BookingRequest {
   review_comment?: string;
   booking_status: string;
 }
+
+const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const TIME_WINDOWS = [
+  { label: '24/7', start_hour: 0, end_hour: 24 },
+  { label: '08:00 - 20:00', start_hour: 8, end_hour: 20 },
+  { label: '09:00 - 18:00', start_hour: 9, end_hour: 18 },
+  { label: '18:00 - 24:00', start_hour: 18, end_hour: 24 },
+];
 
 export default function HostScreen() {
   const router = useRouter();
@@ -82,6 +100,11 @@ export default function HostScreen() {
     lng: 74.3587,
     lat: 31.5204, // Default: Lahore
   });
+  const [spotPhotos, setSpotPhotos] = useState<
+    { uri: string; base64?: string; isRemote?: boolean }[]
+  >([]);
+  const [availableDays, setAvailableDays] = useState<string[]>(ALL_DAYS);
+  const [timeWindow, setTimeWindow] = useState({ start_hour: 0, end_hour: 24 });
 
   // 1. Load Host Profile & Data (with live /auth/me verification sync)
   const loadHostData = useCallback(async () => {
@@ -103,12 +126,7 @@ export default function HostScreen() {
       const userId = user?.id || user?._id;
 
       // Fetch host's own spots
-      let spotsRes;
-      try {
-        spotsRes = await api.get('/spots/my');
-      } catch (err) {
-        spotsRes = await api.get('/spots?mine=true');
-      }
+      const spotsRes = await api.get('/spots/my');
       const mySpots: ParkingSpot[] = spotsRes.data?.spots || [];
       setSpots(mySpots);
 
@@ -161,6 +179,54 @@ export default function HostScreen() {
     Linking.openURL(`tel:${phone.replace(/\s+/g, '')}`);
   };
 
+  const toggleDay = (day: string) => {
+    setAvailableDays((prev) =>
+      prev.includes(day)
+        ? prev.length > 1
+          ? prev.filter((d) => d !== day)
+          : prev
+        : [...prev, day],
+    );
+  };
+
+  const handlePickSpotPhoto = async () => {
+    if (spotPhotos.length >= 3) {
+      Alert.alert(
+        'Limit Reached',
+        'You can upload up to 3 photos per parking spot.',
+      );
+      return;
+    }
+
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert(
+        'Permission Required',
+        'Please allow photo library access to add spot photos.',
+      );
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.6,
+      base64: true,
+    });
+
+    if (!result.canceled && result.assets?.[0]?.base64) {
+      const asset = result.assets[0];
+      const mime = asset.mimeType || 'image/jpeg';
+      setSpotPhotos((prev) => [
+        ...prev,
+        {
+          uri: asset.uri,
+          base64: `data:${mime};base64,${asset.base64}`,
+          isRemote: false,
+        },
+      ]);
+    }
+  };
+
   // Center mini-map on host's current GPS when opening Add New Space
   const openAddSpotModal = async () => {
     if (hostUser && !hostUser.is_profile_verified) {
@@ -175,7 +241,11 @@ export default function HostScreen() {
     setNewAddress('');
     setSpecialInstructions('');
     setNewRate('150');
+    setSpotPhotos([]);
+    setAvailableDays(ALL_DAYS);
+    setTimeWindow({ start_hour: 0, end_hour: 24 });
     setShowAddModal(true);
+
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status === 'granted') {
@@ -206,7 +276,18 @@ export default function HostScreen() {
     setSpecialInstructions(spot.special_instructions || '');
     setNewRate(String(spot.hourly_rate));
     setCoords({ lat, lng });
+    setSpotPhotos(
+      (spot.spot_images || []).map((url) => ({ uri: url, isRemote: true })),
+    );
+    setAvailableDays(
+      spot.availability?.days?.length ? spot.availability.days : ALL_DAYS,
+    );
+    setTimeWindow({
+      start_hour: spot.availability?.start_hour ?? 0,
+      end_hour: spot.availability?.end_hour ?? 24,
+    });
     setShowAddModal(true);
+
     setTimeout(() => {
       miniMapRef.current?.animateToRegion(
         {
@@ -332,7 +413,7 @@ export default function HostScreen() {
     }
   };
 
-  // 5. Create or Update Parking Spot
+  // 5. Create or Update Parking Spot (with Cloudinary image uploads + availability)
   const handleSaveSpot = async () => {
     if (!newAddress.trim() || !newRate.trim()) {
       Alert.alert(
@@ -344,10 +425,31 @@ export default function HostScreen() {
 
     setCreatingSpot(true);
     try {
+      const uploadedUrls: string[] = [];
+      for (const photo of spotPhotos) {
+        if (photo.isRemote) {
+          uploadedUrls.push(photo.uri);
+        } else if (photo.base64) {
+          const upRes = await api.post('/upload/image', {
+            image: photo.base64,
+            folder: 'peerpark/spots',
+          });
+          if (upRes.data?.url) {
+            uploadedUrls.push(upRes.data.url);
+          }
+        }
+      }
+
       const payload = {
         street_address: newAddress.trim(),
         special_instructions: specialInstructions.trim(),
         hourly_rate: Number(newRate),
+        spot_images: uploadedUrls,
+        availability: {
+          days: availableDays,
+          start_hour: timeWindow.start_hour,
+          end_hour: timeWindow.end_hour,
+        },
         location: {
           type: 'Point',
           coordinates: [coords.lng, coords.lat],
@@ -369,7 +471,6 @@ export default function HostScreen() {
         const response = await api.post('/spots/create', {
           ...payload,
           is_active: true,
-          spot_status: 'Approved',
         });
         const created = response.data?.spot;
         if (created) {
@@ -563,7 +664,7 @@ export default function HostScreen() {
                           {spot.special_instructions}
                         </Text>
                       ) : null}
-                      <View className="flex-row items-center gap-2 mt-1">
+                      <View className="flex-row items-center flex-wrap gap-2 mt-1">
                         <Text className="text-[#10B981] text-xs font-bold">
                           Rs. {spot.hourly_rate}/hr
                         </Text>
@@ -577,6 +678,17 @@ export default function HostScreen() {
                         >
                           {spot.spot_status}
                         </Text>
+                        {spot.availability ? (
+                          <>
+                            <Text className="text-gray-500 text-[10px]">•</Text>
+                            <Text className="text-gray-400 text-[10px]">
+                              {spot.availability.start_hour === 0 &&
+                              spot.availability.end_hour === 24
+                                ? '24/7'
+                                : `${String(spot.availability.start_hour).padStart(2, '0')}:00–${String(spot.availability.end_hour).padStart(2, '0')}:00`}
+                            </Text>
+                          </>
+                        ) : null}
                       </View>
                     </View>
 
@@ -699,7 +811,7 @@ export default function HostScreen() {
         {/* 4. Active & Upcoming Sessions Section */}
         <View className="mb-6">
           <Text className="text-white text-base font-bold uppercase tracking-wider mb-3">
-            Active & Upcoming ({activeBookings.length})
+            Active &amp; Upcoming ({activeBookings.length})
           </Text>
 
           {activeBookings.length === 0 ? (
@@ -909,7 +1021,7 @@ export default function HostScreen() {
               {/* Special Instructions / Guide */}
               <View className="mb-4">
                 <Text className="text-gray-300 text-xs font-semibold mb-1">
-                  Directions & Access Guide (Optional)
+                  Directions &amp; Access Guide (Optional)
                 </Text>
                 <TextInput
                   className="bg-[#0B0F19] text-white px-4 py-3 rounded-xl border border-gray-800"
@@ -923,7 +1035,7 @@ export default function HostScreen() {
               </View>
 
               {/* Hourly Rate Input */}
-              <View className="mb-6">
+              <View className="mb-5">
                 <Text className="text-gray-300 text-xs font-semibold mb-1">
                   Hourly Rental Rate (PKR)
                 </Text>
@@ -935,6 +1047,121 @@ export default function HostScreen() {
                   onChangeText={setNewRate}
                   keyboardType="numeric"
                 />
+              </View>
+
+              {/* Spot Photos (up to 3) */}
+              <View className="mb-5">
+                <View className="flex-row justify-between items-center mb-2">
+                  <Text className="text-gray-300 text-xs font-semibold">
+                    Spot Verification Photos ({spotPhotos.length}/3)
+                  </Text>
+                  <TouchableOpacity
+                    onPress={handlePickSpotPhoto}
+                    className="bg-[#10B981]/15 px-3 py-1 rounded-lg border border-[#10B981]/40"
+                  >
+                    <Text className="text-[#10B981] text-xs font-bold">
+                      + Add Photo
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {spotPhotos.length > 0 && (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    <View className="flex-row gap-2">
+                      {spotPhotos.map((p, idx) => (
+                        <TouchableOpacity
+                          key={`${p.uri}-${idx}`}
+                          onPress={() =>
+                            setSpotPhotos((prev) =>
+                              prev.filter((_, i) => i !== idx),
+                            )
+                          }
+                          className="relative"
+                        >
+                          <Image
+                            source={{ uri: p.uri }}
+                            className="w-20 h-20 rounded-xl border border-gray-700"
+                            resizeMode="cover"
+                          />
+                          <View className="absolute top-1 right-1 bg-black/70 rounded-full px-1.5">
+                            <Text className="text-white text-[10px] font-bold">
+                              ✕
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </ScrollView>
+                )}
+              </View>
+
+              {/* Availability Calendar Days */}
+              <View className="mb-4">
+                <Text className="text-gray-300 text-xs font-semibold mb-2">
+                  Available Days
+                </Text>
+                <View className="flex-row flex-wrap gap-1.5">
+                  {ALL_DAYS.map((day) => {
+                    const active = availableDays.includes(day);
+                    return (
+                      <TouchableOpacity
+                        key={day}
+                        onPress={() => toggleDay(day)}
+                        className={`px-3 py-1.5 rounded-lg border ${
+                          active
+                            ? 'bg-[#10B981] border-[#10B981]'
+                            : 'bg-[#0B0F19] border-gray-700'
+                        }`}
+                      >
+                        <Text
+                          className={`text-xs font-bold ${
+                            active ? 'text-[#0B0F19]' : 'text-gray-400'
+                          }`}
+                        >
+                          {day}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Operating Hours Window */}
+              <View className="mb-6">
+                <Text className="text-gray-300 text-xs font-semibold mb-2">
+                  Operating Hours
+                </Text>
+                <View className="flex-row flex-wrap gap-2">
+                  {TIME_WINDOWS.map((win) => {
+                    const selected =
+                      timeWindow.start_hour === win.start_hour &&
+                      timeWindow.end_hour === win.end_hour;
+                    return (
+                      <TouchableOpacity
+                        key={win.label}
+                        onPress={() =>
+                          setTimeWindow({
+                            start_hour: win.start_hour,
+                            end_hour: win.end_hour,
+                          })
+                        }
+                        className={`px-3 py-2 rounded-xl border ${
+                          selected
+                            ? 'bg-[#10B981]/20 border-[#10B981]'
+                            : 'bg-[#0B0F19] border-gray-700'
+                        }`}
+                      >
+                        <Text
+                          className={`text-xs font-bold ${
+                            selected ? 'text-[#10B981]' : 'text-gray-400'
+                          }`}
+                        >
+                          {win.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
               </View>
 
               {/* Submit Button */}
