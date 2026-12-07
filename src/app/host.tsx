@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import MapView, { Marker, UrlTile } from 'react-native-maps';
+import { connectSocket, disconnectSocket } from '../services/socket';
 import {
   View,
   Text,
@@ -167,6 +168,39 @@ export default function HostScreen() {
 
   useEffect(() => {
     loadHostData();
+  }, [loadHostData]);
+
+  useEffect(() => {
+    let activeSocket: any = null;
+
+    (async () => {
+      activeSocket = await connectSocket();
+      if (!activeSocket) return;
+
+      activeSocket.on('new_booking_request', (data: any) => {
+        Alert.alert(
+          '🔔 New Booking Request',
+          data?.message || 'You have a new parking request.',
+        );
+        loadHostData();
+      });
+
+      activeSocket.on('booking_status_updated', () => {
+        loadHostData();
+      });
+
+      activeSocket.on('booking_expired', () => {
+        loadHostData();
+      });
+    })();
+
+    return () => {
+      if (activeSocket) {
+        activeSocket.off('new_booking_request');
+        activeSocket.off('booking_status_updated');
+        activeSocket.off('booking_expired');
+      }
+    };
   }, [loadHostData]);
 
   const onRefresh = () => {
@@ -494,6 +528,7 @@ export default function HostScreen() {
 
   // 6. Logout
   const handleLogout = async () => {
+    disconnectSocket();
     await storage.deleteItem('userToken');
     await storage.deleteItem('userRole');
     await storage.deleteItem('userData');

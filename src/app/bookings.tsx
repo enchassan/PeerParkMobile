@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { connectSocket } from '../services/socket';
 import {
   View,
   Text,
@@ -122,6 +123,37 @@ export default function BookingsScreen() {
 
   useEffect(() => {
     loadBookings();
+  }, [loadBookings]);
+  useEffect(() => {
+    let activeSocket: any = null;
+
+    (async () => {
+      activeSocket = await connectSocket();
+      if (!activeSocket) return;
+
+      activeSocket.on('booking_status_updated', (data: any) => {
+        if (data?.message) {
+          Alert.alert('Booking Update', data.message);
+        }
+        loadBookings();
+      });
+
+      activeSocket.on('booking_expired', (data: any) => {
+        Alert.alert(
+          'Request Expired',
+          data?.message ||
+            'Host unavailable; please choose a different parking spot.',
+        );
+        loadBookings();
+      });
+    })();
+
+    return () => {
+      if (activeSocket) {
+        activeSocket.off('booking_status_updated');
+        activeSocket.off('booking_expired');
+      }
+    };
   }, [loadBookings]);
 
   // 2. Active Session Ticking Timer
@@ -309,7 +341,9 @@ export default function BookingsScreen() {
   );
   const pendingList = bookings.filter((b) => b.booking_status === 'Pending');
   const completedList = bookings.filter((b) =>
-    ['Completed', 'Declined', 'Cancelled'].includes(b.booking_status),
+    ['Completed', 'Declined', 'Cancelled', 'Expired'].includes(
+      b.booking_status,
+    ),
   );
 
   if (loading) {
