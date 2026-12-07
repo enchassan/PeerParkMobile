@@ -16,6 +16,7 @@ import {
 import { useRouter } from 'expo-router';
 import { storage } from '../services/storage';
 import api from '../services/api';
+import { exportBookingInvoicePdf } from '../utils/invoicePdf';
 
 type TabType = 'active' | 'pending' | 'completed';
 type PaymentGateway = 'JazzCash' | 'EasyPaisa';
@@ -88,7 +89,22 @@ export default function BookingsScreen() {
 
   // Invoice Receipt Modal State (FR-16)
   const [selectedInvoice, setSelectedInvoice] = useState<Booking | null>(null);
+  const [exportingPdf, setExportingPdf] = useState<boolean>(false);
 
+  const handleDownloadInvoicePdf = async () => {
+    if (!selectedInvoice) return;
+    setExportingPdf(true);
+    try {
+      await exportBookingInvoicePdf(selectedInvoice);
+    } catch (err: any) {
+      Alert.alert(
+        'Export Error',
+        err?.message || 'Could not generate PDF invoice.',
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  };
   // 1. Fetch Bookings for Current Driver
   const loadBookings = useCallback(async () => {
     try {
@@ -1072,10 +1088,24 @@ export default function BookingsScreen() {
               </View>
 
               <TouchableOpacity
-                onPress={() => setSelectedInvoice(null)}
-                className="w-full bg-[#10B981] py-4 rounded-xl items-center active:opacity-90 mb-4"
+                onPress={handleDownloadInvoicePdf}
+                disabled={exportingPdf}
+                className="w-full bg-[#10B981] py-4 rounded-xl items-center active:opacity-90 mb-3"
               >
-                <Text className="text-[#0B0F19] font-bold text-base">
+                {exportingPdf ? (
+                  <ActivityIndicator color="#0B0F19" />
+                ) : (
+                  <Text className="text-[#0B0F19] font-extrabold text-base">
+                    📄 Download / Share PDF Invoice
+                  </Text>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setSelectedInvoice(null)}
+                className="w-full bg-[#0B0F19] py-3.5 rounded-xl items-center border border-gray-700 mb-4"
+              >
+                <Text className="text-gray-300 font-bold text-sm">
                   Close Receipt
                 </Text>
               </TouchableOpacity>
