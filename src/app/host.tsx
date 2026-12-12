@@ -1,28 +1,30 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import MapView, { Marker, UrlTile } from 'react-native-maps';
-import { connectSocket, disconnectSocket } from '../services/socket';
+import HostSpotMap, { type HostSpotMapHandle } from '../components/host-spot-map';
+import { connectSocket } from '../services/socket';
 import {
   View,
   Text,
-  TextInput,
   TouchableOpacity,
   ActivityIndicator,
   Alert,
-  Modal,
   ScrollView,
   Switch,
   RefreshControl,
-  KeyboardAvoidingView,
-  Platform,
   Linking,
+  Platform,
   Image,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
 import axios from 'axios';
 import { storage } from '../services/storage';
 import api from '../services/api';
+import { Field, LoadingPage, Page, PageHeader, Sheet } from '../components/parking-ui';
+import { RoleDock } from '../components/role-dock';
+import { brand, onBrand, space } from '../constants/parking';
+import { useParkingTheme } from '../hooks/use-parking-theme';
+
 
 interface SpotAvailability {
   days: string[];
@@ -75,9 +77,12 @@ const TIME_WINDOWS = [
 
 export default function HostScreen() {
   const router = useRouter();
+  const colors = useParkingTheme();
+  const { add } = useLocalSearchParams<{ add?: string }>();
+  const [section, setSection] = useState<'Spaces' | 'Bookings' | 'Reviews'>('Spaces');
 
   // Host Data State
-  const miniMapRef = useRef<MapView | null>(null);
+  const miniMapRef = useRef<HostSpotMapHandle | null>(null);
   const [hostUser, setHostUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -119,7 +124,7 @@ export default function HostScreen() {
           user = meRes.data.user;
           await storage.setItem('userData', JSON.stringify(user));
         }
-      } catch (e) {
+      } catch {
         // Fall back to cached userData if offline
       }
 
@@ -167,7 +172,7 @@ export default function HostScreen() {
   }, []);
 
   useEffect(() => {
-    loadHostData();
+    void Promise.resolve().then(loadHostData);
   }, [loadHostData]);
 
   useEffect(() => {
@@ -179,7 +184,7 @@ export default function HostScreen() {
 
       activeSocket.on('new_booking_request', (data: any) => {
         Alert.alert(
-          '🔔 New Booking Request',
+          'New Booking Request',
           data?.message || 'You have a new parking request.',
         );
         loadHostData();
@@ -262,7 +267,7 @@ export default function HostScreen() {
   };
 
   // Center mini-map on host's current GPS when opening Add New Space
-  const openAddSpotModal = async () => {
+  const openAddSpotModal = useCallback(async () => {
     if (hostUser && !hostUser.is_profile_verified) {
       Alert.alert(
         'Verification Pending',
@@ -297,10 +302,20 @@ export default function HostScreen() {
           500,
         );
       }
-    } catch (err) {
+    } catch {
       // Keep default Lahore coordinates if GPS unavailable
     }
-  };
+  }, [hostUser]);
+
+  const consumedAdd = useRef(false);
+  useEffect(() => {
+    if (add !== '1') consumedAdd.current = false;
+    if (add === '1' && !loading && !consumedAdd.current) {
+      consumedAdd.current = true;
+      router.setParams({ add: undefined });
+      void openAddSpotModal();
+    }
+  }, [add, loading, openAddSpotModal, router]);
 
   // Pre-fill modal for editing an existing spot
   const openEditSpotModal = (spot: ParkingSpot) => {
@@ -437,7 +452,7 @@ export default function HostScreen() {
           'Tap directly on the map or drag the red pin to mark your exact spot.',
         );
       }
-    } catch (err) {
+    } catch {
       Alert.alert(
         'Notice',
         'Could not reach geocoder. Drag the pin on the map to your exact spot.',
@@ -526,16 +541,7 @@ export default function HostScreen() {
     }
   };
 
-  // 6. Logout
-  const handleLogout = async () => {
-    disconnectSocket();
-    await storage.deleteItem('userToken');
-    await storage.deleteItem('userRole');
-    await storage.deleteItem('userData');
-    router.replace('/' as any);
-  };
-
-  const ratedBookings = completedBookings.filter((b) => (b.rating ?? 0) > 0);
+  const ratedBookings = completedBookings.filter((booking) => (booking.rating ?? 0) > 0);
   const avgRating =
     ratedBookings.length > 0
       ? (
@@ -544,679 +550,592 @@ export default function HostScreen() {
         ).toFixed(1)
       : null;
 
-  if (loading) {
-    return (
-      <View className="flex-1 justify-center items-center bg-[#0B0F19]">
-        <ActivityIndicator size="large" color="#10B981" />
-        <Text className="text-gray-400 mt-3 text-sm">
-          Loading Host Command Center...
-        </Text>
-      </View>
-    );
-  }
+  if (loading) return <LoadingPage label="Loading your parking spaces" />;
 
   return (
-    <View className="flex-1 bg-[#0B0F19]">
+    <Page dock>
       <ScrollView
-        className="flex-1 px-5 pt-12 pb-8"
+        className="flex-1"
+        contentContainerStyle={{ padding: space.page }}
         refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor="#10B981"
-          />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.ink} />
         }
       >
-        {/* Top Header */}
-        <View className="flex-row items-center justify-between mb-4">
-          <View>
-            <Text className="text-xs uppercase tracking-wider text-[#10B981] font-semibold">
-              Host Command Center
-            </Text>
-            <Text className="text-2xl font-extrabold text-white">
-              {hostUser?.full_name || 'Host Dashboard'}
-            </Text>
-          </View>
-          <View className="flex-row items-center gap-2">
-            <TouchableOpacity
-              onPress={() => router.push('/profile' as any)}
-              className="bg-[#1A2235] px-3 py-2 rounded-xl border border-gray-800"
-            >
-              <Text className="text-gray-200 text-xs font-semibold">
-                👤 Profile
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={handleLogout}
-              className="bg-[#1A2235] px-3 py-2 rounded-xl border border-gray-800"
-            >
-              <Text className="text-gray-300 text-xs font-semibold">
-                Sign Out
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        <PageHeader title="Host dashboard" detail={hostUser?.full_name} />
 
         {/* Verification Status Banner */}
         {hostUser && !hostUser.is_profile_verified ? (
-          <View className="bg-amber-500/15 p-4 rounded-2xl border border-amber-500/40 mb-5">
-            <Text className="text-amber-400 text-xs font-extrabold uppercase tracking-wider">
-              ⏳ CNIC Verification Pending
+          <View className="bg-warningSurface dark:bg-warningSurface-night p-4 rounded-panel border border-line dark:border-line-night mb-5">
+            <Text className="text-warning dark:text-warning-night text-caption font-extrabold">
+              CNIC verification pending
             </Text>
-            <Text className="text-gray-300 text-xs mt-1 leading-4">
-              Your host profile is awaiting Admin approval. Spot creation is
-              locked until verified—pull down to refresh once approved.
+            <Text className="text-muted dark:text-muted-night text-caption mt-1 leading-4">
+              You can list a space after approval. Pull down to check your verification status.
             </Text>
           </View>
-        ) : (
-          <View className="self-start bg-emerald-500/15 px-3 py-1 rounded-full border border-emerald-500/30 mb-5">
-            <Text className="text-emerald-400 text-[11px] font-bold">
-              ✓ CNIC Verified Host
+        ) : hostUser?.is_profile_verified ? (
+          <View className="self-start bg-successSurface dark:bg-successSurface-night px-3 py-1 rounded-full border border-line dark:border-line-night mb-5">
+            <Text className="text-success dark:text-success-night text-caption font-bold">
+              CNIC verified
             </Text>
+          </View>
+        ) : null}
+
+        {/* 1. Net Earnings & Rating Card */}
+        <View className="bg-surface dark:bg-surface-night p-6 rounded-panel border border-line dark:border-line-night mb-6">
+          <View className="flex-row items-center justify-between">
+            <Text className="text-muted dark:text-muted-night text-caption font-semibold">
+              Completed booking total
+            </Text>
+            <View className="bg-warningSurface dark:bg-warningSurface-night px-2.5 py-1 rounded-full border border-line dark:border-line-night">
+              <Text className="text-warning dark:text-warning-night text-caption font-bold">
+
+                {avgRating
+                  ? `${avgRating} (${ratedBookings.length})`
+                  : 'No ratings yet'}
+              </Text>
+            </View>
+          </View>
+          <View className="flex-row flex-wrap items-baseline gap-2 mt-2">
+            <Text className="text-heading font-bold text-ink dark:text-ink-night">
+              Rs. {totalEarnings.toLocaleString()}
+            </Text>
+
+          </View>
+          <View className="flex-row items-center gap-2 mt-4 pt-3 border-t border-line dark:border-line-night">
+
+            <Text className="text-muted dark:text-muted-night text-caption">
+              {spots.length} {spots.length === 1 ? 'space' : 'spaces'} listed
+            </Text>
+          </View>
+        </View>
+
+        <View accessibilityRole="tablist" className="mb-5 flex-row gap-1 rounded-panel bg-recessed dark:bg-recessed-night p-1">
+          {(['Spaces', 'Bookings', 'Reviews'] as const).map((item) => (
+            <TouchableOpacity key={item} accessibilityRole="tab" accessibilityState={{ selected: section === item }}
+              onPress={() => setSection(item)}
+              className={`flex-1 min-h-12 justify-center items-center rounded-control ${section === item ? 'bg-surface dark:bg-surface-night' : ''}`}>
+              <Text className={`text-label font-semibold ${section === item ? 'font-bold text-ink dark:text-ink-night' : 'text-muted dark:text-muted-night'}`}>
+                {item}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {section === 'Spaces' && (
+          <View className="mb-6">
+            <View className="flex-row items-center justify-between mb-3">
+              <Text className="text-ink dark:text-ink-night text-base font-bold">
+                Parking spaces ({spots.length})
+              </Text>
+              <TouchableOpacity accessibilityRole="button"
+                onPress={openAddSpotModal}
+                className="bg-brand px-3 min-h-12 justify-center rounded-control active:opacity-90"
+              >
+                <Text className="text-onbrand text-caption font-bold">
+                  Add new
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {spots.length === 0 ? (
+              <View className="bg-surface dark:bg-surface-night p-6 rounded-panel border border-line dark:border-line-night items-center">
+                <Text className="text-muted dark:text-muted-night text-label">
+                  No parking spots listed yet.
+                </Text>
+                <TouchableOpacity accessibilityRole="button"
+                  onPress={openAddSpotModal}
+                  className="mt-3 bg-recessed dark:bg-recessed-night px-4 py-2 rounded-control border border-outline dark:border-outline-night"
+                >
+                  <Text className="text-ink dark:text-ink-night text-caption font-bold">
+                    List Your Driveway
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View className="gap-3">
+                {spots.map((spot) => (
+                  <View
+                    key={spot._id}
+                    className="bg-surface dark:bg-surface-night p-4 rounded-panel border border-line dark:border-line-night"
+                  >
+                    <View className="flex-row items-center justify-between">
+                      <View className="flex-1 pr-3">
+                        <Text
+                          className="text-ink dark:text-ink-night font-bold text-label"
+                          numberOfLines={1}
+                        >
+                          {spot.street_address}
+                        </Text>
+                        {spot.special_instructions ? (
+                          <Text
+                            className="text-muted dark:text-muted-night text-caption mt-0.5"
+                            numberOfLines={1}
+                          >
+                            {spot.special_instructions}
+                          </Text>
+                        ) : null}
+                        <View className="flex-row items-center flex-wrap gap-2 mt-1">
+                          <Text className="text-ink dark:text-ink-night text-caption font-bold">
+                            Rs. {spot.hourly_rate}/hr
+                          </Text>
+                          <Text className="text-muted dark:text-muted-night text-caption">•</Text>
+                          <Text
+                            className={`text-caption font-semibold ${
+                              spot.spot_status === 'Approved'
+                                ? 'text-success dark:text-success-night'
+                                : 'text-warning dark:text-warning-night'
+                            }`}
+                          >
+                            {spot.spot_status}
+                          </Text>
+                          {spot.availability ? (
+                            <>
+                              <Text className="text-muted dark:text-muted-night text-caption">•</Text>
+                              <Text className="text-muted dark:text-muted-night text-caption">
+                                {spot.availability.start_hour === 0 &&
+                                spot.availability.end_hour === 24
+                                  ? '24/7'
+                                  : `${String(spot.availability.start_hour).padStart(2, '0')}:00–${String(spot.availability.end_hour).padStart(2, '0')}:00`}
+                              </Text>
+                            </>
+                          ) : null}
+                        </View>
+                      </View>
+
+                      <View className="flex-row items-center gap-2">
+                        <Text className="text-muted dark:text-muted-night text-caption font-semibold">
+                          {spot.is_active ? 'Live' : 'Hidden'}
+                        </Text>
+                        <Switch
+                          value={spot.is_active}
+                          onValueChange={() => handleToggleSpot(spot._id)}
+                          trackColor={{ false: colors.outline, true: brand }}
+                          thumbColor={onBrand}
+                          {...(Platform.OS === 'web' ? { activeThumbColor: onBrand } : {})}
+                          accessibilityLabel={`Publish ${spot.street_address}`}
+                        />
+                      </View>
+                    </View>
+
+                    <View className="flex-row gap-2 mt-3 pt-2.5 border-t border-line dark:border-line-night">
+                      <TouchableOpacity accessibilityRole="button"
+                        onPress={() => openEditSpotModal(spot)}
+                        className="flex-1 bg-ground dark:bg-ground-night min-h-12 justify-center rounded-control items-center border border-line dark:border-line-night"
+                      >
+                        <Text className="text-muted dark:text-muted-night text-caption font-bold">
+                          Edit details
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity accessibilityRole="button"
+                        onPress={() => handleDeleteSpot(spot._id)}
+                        className="bg-dangerSurface dark:bg-dangerSurface-night px-4 min-h-12 justify-center rounded-control items-center border border-line dark:border-line-night"
+                      >
+                        <Text className="text-danger dark:text-danger-night text-caption font-bold">
+                          Delete
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+
+        )}
+
+        {section === 'Bookings' && (
+          <View>
+            {/* 3. Pending Booking Requests Section */}
+            <View className="mb-6">
+              <Text className="text-ink dark:text-ink-night text-base font-bold mb-3">
+                Pending Requests ({pendingBookings.length})
+              </Text>
+
+              {pendingBookings.length === 0 ? (
+                <View className="bg-surface dark:bg-surface-night p-5 rounded-panel border border-line dark:border-line-night items-center">
+                  <Text className="text-muted dark:text-muted-night text-caption">
+                    No pending reservation requests right now.
+                  </Text>
+                </View>
+              ) : (
+                <View className="gap-3">
+                  {pendingBookings.map((b) => (
+                    <View
+                      key={b._id}
+                      className="bg-surface dark:bg-surface-night p-4 rounded-panel border border-line dark:border-line-night"
+                    >
+                      <View className="flex-row justify-between items-start mb-2">
+                        <View>
+                          <Text className="text-ink dark:text-ink-night font-bold text-label">
+                            {b.driver_id?.full_name || 'Driver'}
+                          </Text>
+                          <Text className="text-muted dark:text-muted-night text-caption">
+                            Spot: {b.spot_id?.street_address || 'Your Driveway'}
+                          </Text>
+                        </View>
+                        <View className="items-end bg-successSurface dark:bg-successSurface-night px-2 py-1 rounded-lg border border-line dark:border-line-night">
+                          <Text className="text-ink dark:text-ink-night font-bold text-caption">
+                            Est. Rs. {b.total_fee}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View className="flex-row items-center justify-between mb-3">
+                        <Text className="text-muted dark:text-muted-night text-caption">
+                          Phone: {b.driver_id?.phone_number || 'N/A'}
+                        </Text>
+                        {!!b.driver_id?.phone_number && (
+                          <TouchableOpacity accessibilityRole="button"
+                            onPress={() =>
+                              handleCallPhone(b.driver_id?.phone_number)
+                            }
+                            className="bg-recessed dark:bg-recessed-night px-3 min-h-12 justify-center rounded-control border border-outline dark:border-outline-night"
+                          >
+                            <Text className="text-ink dark:text-ink-night text-caption font-bold">
+                              Call
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+
+                      {/* Accept / Decline Action Buttons */}
+                      <View className="flex-row gap-2 pt-2 border-t border-line dark:border-line-night">
+                        <TouchableOpacity accessibilityRole="button"
+                          onPress={() => handleBookingDecision(b._id, 'Decline')}
+                          className="flex-1 bg-ground dark:bg-ground-night py-2.5 rounded-control items-center border border-line dark:border-line-night"
+                        >
+                          <Text className="text-danger dark:text-danger-night font-bold text-caption">
+                            Decline
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity accessibilityRole="button"
+                          onPress={() => handleBookingDecision(b._id, 'Accept')}
+                          className="flex-1 bg-brand py-2.5 rounded-control items-center"
+                        >
+                          <Text className="text-onbrand font-bold text-caption">
+                            Accept Booking
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+
+            {/* 4. Active & Upcoming Sessions Section */}
+            <View className="mb-6">
+              <Text className="text-ink dark:text-ink-night text-base font-bold mb-3">
+                Active &amp; Upcoming ({activeBookings.length})
+              </Text>
+
+              {activeBookings.length === 0 ? (
+                <View className="bg-surface dark:bg-surface-night p-5 rounded-panel border border-line dark:border-line-night items-center">
+                  <Text className="text-muted dark:text-muted-night text-caption">
+                    No confirmed or active drivers right now.
+                  </Text>
+                </View>
+              ) : (
+                <View className="gap-3">
+                  {activeBookings.map((b) => {
+                    const isParked = b.booking_status === 'Active_Parking';
+                    return (
+                      <View
+                        key={b._id}
+                        className={`bg-surface dark:bg-surface-night p-4 rounded-panel border ${
+                          isParked ? 'border-line dark:border-line-night' : 'border-line dark:border-line-night'
+                        }`}
+                      >
+                        <View className="flex-row justify-between items-start mb-1.5">
+                          <View className="flex-1 pr-2">
+                            <Text className="text-ink dark:text-ink-night font-bold text-label">
+                              {b.driver_id?.full_name || 'Driver'}
+                            </Text>
+                            <Text className="text-muted dark:text-muted-night text-caption">
+                              {b.spot_id?.street_address || 'Your Driveway'}
+                            </Text>
+                          </View>
+                          <View
+                            className={`px-2.5 py-1 rounded-full ${
+                              isParked ? 'bg-infoSurface dark:bg-infoSurface-night' : 'bg-successSurface dark:bg-successSurface-night'
+                            }`}
+                          >
+                            <Text
+                              className={`text-caption font-bold ${
+                                isParked ? 'text-info dark:text-info-night' : 'text-success dark:text-success-night'
+                              }`}
+                            >
+                              {isParked ? 'Parked Now' : 'Confirmed'}
+                            </Text>
+                          </View>
+                        </View>
+                        <View className="flex-row items-center justify-between mt-1">
+                          <Text className="text-muted dark:text-muted-night text-caption">
+                            Phone: {b.driver_id?.phone_number || 'N/A'} • Est. Rs.{' '}
+                            {b.total_fee}
+                          </Text>
+                          {!!b.driver_id?.phone_number && (
+                            <TouchableOpacity accessibilityRole="button"
+                              onPress={() =>
+                                handleCallPhone(b.driver_id?.phone_number)
+                              }
+                              className="bg-recessed dark:bg-recessed-night px-3 min-h-12 justify-center rounded-control border border-outline dark:border-outline-night"
+                            >
+                              <Text className="text-ink dark:text-ink-night text-caption font-bold">
+                                Call
+                              </Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
+
           </View>
         )}
 
-        {/* 1. Net Earnings & Rating Card */}
-        <View className="bg-[#1A2235] p-6 rounded-3xl border border-gray-800 mb-6 shadow-xl">
-          <View className="flex-row items-center justify-between">
-            <Text className="text-gray-400 text-xs font-semibold uppercase tracking-wider">
-              Total Net Earnings
+        {section === 'Reviews' && (
+          <View className="mb-10">
+            <Text className="text-ink dark:text-ink-night text-base font-bold mb-3">
+              Driver Reviews ({ratedBookings.length})
             </Text>
-            <View className="bg-amber-500/15 px-2.5 py-1 rounded-full border border-amber-500/30">
-              <Text className="text-amber-400 text-[11px] font-bold">
-                ★{' '}
-                {avgRating
-                  ? `${avgRating} (${ratedBookings.length})`
-                  : 'New Host'}
-              </Text>
-            </View>
-          </View>
-          <View className="flex-row items-baseline gap-2 mt-2">
-            <Text className="text-3xl font-extrabold text-[#10B981]">
-              Rs. {totalEarnings.toLocaleString()}
-            </Text>
-            <Text className="text-gray-400 text-xs">PKR</Text>
-          </View>
-          <View className="flex-row items-center gap-2 mt-4 pt-3 border-t border-gray-800">
-            <View className="h-2 w-2 rounded-full bg-[#10B981]" />
-            <Text className="text-gray-400 text-xs">
-              {spots.length} spaces registered • Auto-clearing via
-              JazzCash/EasyPaisa
-            </Text>
-          </View>
-        </View>
 
-        {/* 2. Active Listings Section */}
-        <View className="mb-6">
-          <View className="flex-row items-center justify-between mb-3">
-            <Text className="text-white text-base font-bold uppercase tracking-wider">
-              Active Listings ({spots.length})
-            </Text>
-            <TouchableOpacity
-              onPress={openAddSpotModal}
-              className="bg-[#10B981] px-3 py-1.5 rounded-xl active:opacity-90"
-            >
-              <Text className="text-[#0B0F19] text-xs font-bold">
-                + Add New
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {spots.length === 0 ? (
-            <View className="bg-[#1A2235]/60 p-6 rounded-2xl border border-gray-800 items-center">
-              <Text className="text-gray-400 text-sm">
-                No parking spots listed yet.
-              </Text>
-              <TouchableOpacity
-                onPress={openAddSpotModal}
-                className="mt-3 bg-[#10B981]/20 px-4 py-2 rounded-xl border border-[#10B981]/40"
-              >
-                <Text className="text-[#10B981] text-xs font-bold">
-                  List Your Driveway
+            {ratedBookings.length === 0 ? (
+              <View className="bg-surface dark:bg-surface-night p-5 rounded-panel border border-line dark:border-line-night items-center">
+                <Text className="text-muted dark:text-muted-night text-caption">
+                  No completed sessions or reviews yet.
                 </Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <View className="space-y-3">
-              {spots.map((spot) => (
-                <View
-                  key={spot._id}
-                  className="bg-[#1A2235] p-4 rounded-2xl border border-gray-800"
-                >
-                  <View className="flex-row items-center justify-between">
-                    <View className="flex-1 pr-3">
-                      <Text
-                        className="text-white font-bold text-sm"
-                        numberOfLines={1}
-                      >
-                        {spot.street_address}
-                      </Text>
-                      {spot.special_instructions ? (
-                        <Text
-                          className="text-gray-400 text-[11px] mt-0.5"
-                          numberOfLines={1}
-                        >
-                          {spot.special_instructions}
-                        </Text>
-                      ) : null}
-                      <View className="flex-row items-center flex-wrap gap-2 mt-1">
-                        <Text className="text-[#10B981] text-xs font-bold">
-                          Rs. {spot.hourly_rate}/hr
-                        </Text>
-                        <Text className="text-gray-500 text-[10px]">•</Text>
-                        <Text
-                          className={`text-[10px] font-semibold ${
-                            spot.spot_status === 'Approved'
-                              ? 'text-emerald-400'
-                              : 'text-amber-400'
-                          }`}
-                        >
-                          {spot.spot_status}
-                        </Text>
-                        {spot.availability ? (
-                          <>
-                            <Text className="text-gray-500 text-[10px]">•</Text>
-                            <Text className="text-gray-400 text-[10px]">
-                              {spot.availability.start_hour === 0 &&
-                              spot.availability.end_hour === 24
-                                ? '24/7'
-                                : `${String(spot.availability.start_hour).padStart(2, '0')}:00–${String(spot.availability.end_hour).padStart(2, '0')}:00`}
-                            </Text>
-                          </>
-                        ) : null}
-                      </View>
-                    </View>
-
-                    <View className="flex-row items-center gap-2">
-                      <Text className="text-gray-400 text-xs font-semibold">
-                        {spot.is_active ? 'Live' : 'Hidden'}
-                      </Text>
-                      <Switch
-                        value={spot.is_active}
-                        onValueChange={() => handleToggleSpot(spot._id)}
-                        trackColor={{ false: '#374151', true: '#10B981' }}
-                        thumbColor="#FFFFFF"
-                      />
-                    </View>
-                  </View>
-
-                  <View className="flex-row gap-2 mt-3 pt-2.5 border-t border-gray-800">
-                    <TouchableOpacity
-                      onPress={() => openEditSpotModal(spot)}
-                      className="flex-1 bg-[#0B0F19] py-2 rounded-xl items-center border border-gray-700"
-                    >
-                      <Text className="text-gray-200 text-xs font-bold">
-                        ✏️ Edit Details
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => handleDeleteSpot(spot._id)}
-                      className="bg-rose-500/15 px-4 py-2 rounded-xl items-center border border-rose-500/30"
-                    >
-                      <Text className="text-rose-400 text-xs font-bold">
-                        Delete
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ))}
-            </View>
-          )}
-        </View>
-
-        {/* 3. Pending Booking Requests Section */}
-        <View className="mb-6">
-          <Text className="text-white text-base font-bold uppercase tracking-wider mb-3">
-            Pending Requests ({pendingBookings.length})
-          </Text>
-
-          {pendingBookings.length === 0 ? (
-            <View className="bg-[#1A2235]/60 p-5 rounded-2xl border border-gray-800 items-center">
-              <Text className="text-gray-400 text-xs">
-                No pending reservation requests right now.
-              </Text>
-            </View>
-          ) : (
-            <View className="space-y-3">
-              {pendingBookings.map((b) => (
-                <View
-                  key={b._id}
-                  className="bg-[#1A2235] p-4 rounded-2xl border border-amber-500/30"
-                >
-                  <View className="flex-row justify-between items-start mb-2">
-                    <View>
-                      <Text className="text-white font-bold text-sm">
-                        {b.driver_id?.full_name || 'Driver'}
-                      </Text>
-                      <Text className="text-gray-400 text-xs">
-                        Spot: {b.spot_id?.street_address || 'Your Driveway'}
-                      </Text>
-                    </View>
-                    <View className="items-end bg-emerald-500/10 px-2 py-1 rounded-lg border border-emerald-500/30">
-                      <Text className="text-[#10B981] font-bold text-xs">
-                        Est. Rs. {b.total_fee}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View className="flex-row items-center justify-between mb-3">
-                    <Text className="text-gray-400 text-xs">
-                      Phone: {b.driver_id?.phone_number || 'N/A'}
-                    </Text>
-                    {!!b.driver_id?.phone_number && (
-                      <TouchableOpacity
-                        onPress={() =>
-                          handleCallPhone(b.driver_id?.phone_number)
-                        }
-                        className="bg-[#10B981]/15 px-2.5 py-1 rounded-lg border border-[#10B981]/40"
-                      >
-                        <Text className="text-[#10B981] text-[11px] font-bold">
-                          📞 Call
-                        </Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-
-                  {/* Accept / Decline Action Buttons */}
-                  <View className="flex-row gap-2 pt-2 border-t border-gray-800">
-                    <TouchableOpacity
-                      onPress={() => handleBookingDecision(b._id, 'Decline')}
-                      className="flex-1 bg-[#0B0F19] py-2.5 rounded-xl items-center border border-rose-500/40"
-                    >
-                      <Text className="text-rose-400 font-bold text-xs">
-                        Decline
-                      </Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      onPress={() => handleBookingDecision(b._id, 'Accept')}
-                      className="flex-1 bg-[#10B981] py-2.5 rounded-xl items-center"
-                    >
-                      <Text className="text-[#0B0F19] font-bold text-xs">
-                        Accept Booking
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ))}
-            </View>
-          )}
-        </View>
-
-        {/* 4. Active & Upcoming Sessions Section */}
-        <View className="mb-6">
-          <Text className="text-white text-base font-bold uppercase tracking-wider mb-3">
-            Active &amp; Upcoming ({activeBookings.length})
-          </Text>
-
-          {activeBookings.length === 0 ? (
-            <View className="bg-[#1A2235]/60 p-5 rounded-2xl border border-gray-800 items-center">
-              <Text className="text-gray-400 text-xs">
-                No confirmed or active drivers right now.
-              </Text>
-            </View>
-          ) : (
-            <View className="space-y-3">
-              {activeBookings.map((b) => {
-                const isParked = b.booking_status === 'Active_Parking';
-                return (
+              </View>
+            ) : (
+              <View className="gap-3">
+                {completedBookings.slice(0, 5).map((b) => (
                   <View
                     key={b._id}
-                    className={`bg-[#1A2235] p-4 rounded-2xl border ${
-                      isParked ? 'border-sky-500/40' : 'border-emerald-500/30'
-                    }`}
+                    className="bg-surface dark:bg-surface-night p-4 rounded-panel border border-line dark:border-line-night"
                   >
-                    <View className="flex-row justify-between items-start mb-1.5">
-                      <View className="flex-1 pr-2">
-                        <Text className="text-white font-bold text-sm">
-                          {b.driver_id?.full_name || 'Driver'}
-                        </Text>
-                        <Text className="text-gray-400 text-xs">
-                          {b.spot_id?.street_address || 'Your Driveway'}
-                        </Text>
-                      </View>
-                      <View
-                        className={`px-2.5 py-1 rounded-full ${
-                          isParked ? 'bg-sky-500/15' : 'bg-emerald-500/15'
-                        }`}
-                      >
-                        <Text
-                          className={`text-[10px] font-bold uppercase ${
-                            isParked ? 'text-sky-400' : 'text-emerald-400'
-                          }`}
-                        >
-                          {isParked ? 'Parked Now' : 'Confirmed'}
-                        </Text>
-                      </View>
-                    </View>
-                    <View className="flex-row items-center justify-between mt-1">
-                      <Text className="text-gray-400 text-xs">
-                        Phone: {b.driver_id?.phone_number || 'N/A'} • Est. Rs.{' '}
-                        {b.total_fee}
+                    <View className="flex-row items-center justify-between mb-1">
+                      <Text className="text-ink dark:text-ink-night font-bold text-label">
+                        {b.driver_id?.full_name || 'Driver'}
                       </Text>
-                      {!!b.driver_id?.phone_number && (
-                        <TouchableOpacity
-                          onPress={() =>
-                            handleCallPhone(b.driver_id?.phone_number)
-                          }
-                          className="bg-[#10B981]/15 px-2.5 py-1 rounded-lg border border-[#10B981]/40"
-                        >
-                          <Text className="text-[#10B981] text-[11px] font-bold">
-                            📞 Call
-                          </Text>
-                        </TouchableOpacity>
-                      )}
+                      <Text className="text-warning dark:text-warning-night text-caption font-bold">
+                        {b.rating} / 5
+                      </Text>
                     </View>
+                    <Text className="text-muted dark:text-muted-night text-caption">
+                      {b.spot_id?.street_address || 'Your Driveway'} • Rs.{' '}
+                      {b.total_fee}
+                    </Text>
+                    {!!b.review_comment && (
+                      <Text className="text-muted dark:text-muted-night text-caption italic mt-2 bg-ground dark:bg-ground-night p-2.5 rounded-control border border-line dark:border-line-night">
+                        {b.review_comment}
+                      </Text>
+                    )}
                   </View>
-                );
-              })}
-            </View>
-          )}
-        </View>
-
-        {/* 5. Recent Driver Reviews Section */}
-        <View className="mb-10">
-          <Text className="text-white text-base font-bold uppercase tracking-wider mb-3">
-            Driver Reviews ({completedBookings.length})
-          </Text>
-
-          {completedBookings.length === 0 ? (
-            <View className="bg-[#1A2235]/60 p-5 rounded-2xl border border-gray-800 items-center">
-              <Text className="text-gray-400 text-xs">
-                No completed sessions or reviews yet.
-              </Text>
-            </View>
-          ) : (
-            <View className="space-y-3">
-              {completedBookings.slice(0, 5).map((b) => (
-                <View
-                  key={b._id}
-                  className="bg-[#1A2235] p-4 rounded-2xl border border-gray-800"
-                >
-                  <View className="flex-row items-center justify-between mb-1">
-                    <Text className="text-white font-bold text-sm">
-                      {b.driver_id?.full_name || 'Driver'}
-                    </Text>
-                    <Text className="text-amber-400 text-xs font-bold">
-                      ★ {b.rating || 5}.0
-                    </Text>
-                  </View>
-                  <Text className="text-gray-400 text-xs">
-                    {b.spot_id?.street_address || 'Your Driveway'} • Rs.{' '}
-                    {b.total_fee}
-                  </Text>
-                  {!!b.review_comment && (
-                    <Text className="text-gray-200 text-xs italic mt-2 bg-[#0B0F19] p-2.5 rounded-xl border border-gray-800">
-                      "{b.review_comment}"
-                    </Text>
-                  )}
-                </View>
-              ))}
-            </View>
-          )}
-        </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
       </ScrollView>
 
-      {/* 6. "Add / Edit Space" Modal with Interactive Map Pin-Drop */}
-      <Modal visible={showAddModal} animationType="slide" transparent>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          className="flex-1 justify-end bg-black/70"
+      <RoleDock role="Host" current="home" onAdd={openAddSpotModal} />
+
+      <Sheet
+        visible={showAddModal}
+        title={editingSpotId ? 'Edit parking space' : 'Add parking space'}
+        dismissible={!creatingSpot}
+        onClose={() => setShowAddModal(false)}
+      >
+      <Text className="text-muted dark:text-muted-night text-caption font-semibold mb-1.5">
+        {Platform.OS === 'web' ? 'Locate the parking entrance' : 'Place the pin at the parking entrance'}
+      </Text>
+      <View className="rounded-panel overflow-hidden border border-line dark:border-line-night mb-3">
+        <HostSpotMap ref={miniMapRef} coordinates={coords} onPick={setCoords} />
+      </View>
+
+      {Platform.OS !== 'web' && (
+        <View className="mb-4 bg-ground dark:bg-ground-night p-2.5 rounded-control flex-row flex-wrap justify-between gap-2">
+          <Text className="text-muted dark:text-muted-night text-caption">Lat. {coords.lat.toFixed(5)}</Text>
+          <Text className="text-muted dark:text-muted-night text-caption">Lng. {coords.lng.toFixed(5)}</Text>
+        </View>
+      )}
+
+      <View className="mb-4">
+        <Field
+          label="Street address or landmark"
+          placeholder="House number, street and neighbourhood"
+          value={newAddress}
+          onChangeText={setNewAddress}
+        />
+
+        <TouchableOpacity accessibilityRole="button"
+          onPress={handleAutoGeocode}
+          disabled={geocoding}
+          className="mt-2 bg-recessed dark:bg-recessed-night min-h-12 py-2 px-3 rounded-lg border border-outline dark:border-outline-night self-start flex-row items-center gap-1.5 disabled:opacity-50"
         >
-          <View className="bg-[#1A2235] p-6 rounded-t-3xl border-t border-gray-800 max-h-[90%]">
-            <View className="flex-row justify-between items-center mb-4">
-              <Text className="text-white text-xl font-bold">
-                {editingSpotId ? 'Edit Parking Space' : 'List a Parking Space'}
-              </Text>
-              <TouchableOpacity onPress={() => setShowAddModal(false)}>
-                <Text className="text-gray-400 text-lg font-bold">✕</Text>
-              </TouchableOpacity>
-            </View>
+          {geocoding ? (
+            <ActivityIndicator size="small" color={colors.ink} />
+          ) : (
+            <Text className="text-ink dark:text-ink-night text-caption font-bold">
+              Find address on map
+            </Text>
+          )}
+        </TouchableOpacity>
+      </View>
 
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
-              {/* Interactive Mini-Map Pin Drop */}
-              <Text className="text-gray-300 text-xs font-semibold mb-1.5">
-                Tap Map or Drag Pin to Exact Driveway
-              </Text>
-              <View
-                className="rounded-2xl overflow-hidden border border-gray-700 mb-3"
-                style={{ height: 200 }}
-              >
-                <MapView
-                  ref={miniMapRef}
-                  style={{ width: '100%', height: '100%' }}
-                  initialRegion={{
-                    latitude: coords.lat,
-                    longitude: coords.lng,
-                    latitudeDelta: 0.02,
-                    longitudeDelta: 0.02,
-                  }}
-                  onPress={(e) => {
-                    const { latitude, longitude } = e.nativeEvent.coordinate;
-                    setCoords({ lat: latitude, lng: longitude });
-                  }}
+      <View className="gap-4 mb-5">
+        <Field
+          label="Parking instructions (optional)"
+          placeholder="Gate, entrance or parking instructions"
+          value={specialInstructions}
+          onChangeText={setSpecialInstructions}
+          multiline
+          numberOfLines={2}
+        />
+        <Field
+          label="Hourly rate (PKR)"
+          value={newRate}
+          onChangeText={setNewRate}
+          keyboardType="numeric"
+        />
+      </View>
+
+      {/* Spot Photos (up to 3) */}
+      <View className="mb-5">
+        <View className="flex-row justify-between items-center mb-2">
+          <Text className="text-muted dark:text-muted-night text-caption font-semibold">
+            Spot Verification Photos ({spotPhotos.length}/3)
+          </Text>
+          <TouchableOpacity accessibilityRole="button"
+            onPress={handlePickSpotPhoto}
+            className="bg-recessed dark:bg-recessed-night px-3 min-h-12 justify-center rounded-control border border-outline dark:border-outline-night"
+          >
+            <Text className="text-ink dark:text-ink-night text-caption font-bold">
+              + Add Photo
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {spotPhotos.length > 0 && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View className="flex-row gap-2">
+              {spotPhotos.map((p, idx) => (
+                <TouchableOpacity accessibilityRole="button"
+                  key={`${p.uri}-${idx}`}
+                  onPress={() =>
+                    setSpotPhotos((prev) =>
+                      prev.filter((_, i) => i !== idx),
+                    )
+                  }
+                  accessibilityLabel={`Remove parking photo ${idx + 1}`} className="relative"
                 >
-                  <UrlTile
-                    urlTemplate="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-                    maximumZ={19}
-                    flipY={false}
+                  <Image
+                    source={{ uri: p.uri }}
+                    className="w-20 h-20 rounded-control border border-line dark:border-line-night"
+                    resizeMode="cover"
                   />
-                  <Marker
-                    draggable
-                    coordinate={{ latitude: coords.lat, longitude: coords.lng }}
-                    onDragEnd={(e) => {
-                      const { latitude, longitude } = e.nativeEvent.coordinate;
-                      setCoords({ lat: latitude, lng: longitude });
-                    }}
-                  />
-                </MapView>
-              </View>
-
-              {/* Coordinates Preview */}
-              <View className="mb-4 bg-[#0B0F19] p-2.5 rounded-xl border border-gray-800 flex-row justify-between">
-                <Text className="text-[#10B981] text-xs font-semibold">
-                  Lat: {coords.lat.toFixed(5)}
-                </Text>
-                <Text className="text-[#10B981] text-xs font-semibold">
-                  Lng: {coords.lng.toFixed(5)}
-                </Text>
-              </View>
-
-              {/* Address Input */}
-              <View className="mb-4">
-                <Text className="text-gray-300 text-xs font-semibold mb-1">
-                  Street Address / Landmark
-                </Text>
-                <TextInput
-                  className="bg-[#0B0F19] text-white px-4 py-3 rounded-xl border border-gray-800"
-                  placeholder="e.g. CC Block Commercial, Near McDonald's, Bahria Town"
-                  placeholderTextColor="#6B7280"
-                  value={newAddress}
-                  onChangeText={setNewAddress}
-                />
-
-                <TouchableOpacity
-                  onPress={handleAutoGeocode}
-                  disabled={geocoding}
-                  className="mt-2 bg-[#10B981]/15 py-2 px-3 rounded-lg border border-[#10B981]/40 self-start flex-row items-center gap-1.5"
-                >
-                  {geocoding ? (
-                    <ActivityIndicator size="small" color="#10B981" />
-                  ) : (
-                    <Text className="text-[#10B981] text-xs font-bold">
-                      📍 Jump Pin to Address (Nominatim)
+                  <View className="absolute top-1 right-1 bg-surface dark:bg-surface-night rounded-full px-1.5">
+                    <Text className="text-ink dark:text-ink-night text-caption font-bold">
+                      ✕
                     </Text>
-                  )}
+                  </View>
                 </TouchableOpacity>
-              </View>
+              ))}
+            </View>
+          </ScrollView>
+        )}
+      </View>
 
-              {/* Special Instructions / Guide */}
-              <View className="mb-4">
-                <Text className="text-gray-300 text-xs font-semibold mb-1">
-                  Directions &amp; Access Guide (Optional)
-                </Text>
-                <TextInput
-                  className="bg-[#0B0F19] text-white px-4 py-3 rounded-xl border border-gray-800"
-                  placeholder="e.g. Opposite McDonald's, park behind the white gate..."
-                  placeholderTextColor="#6B7280"
-                  value={specialInstructions}
-                  onChangeText={setSpecialInstructions}
-                  multiline
-                  numberOfLines={2}
-                />
-              </View>
-
-              {/* Hourly Rate Input */}
-              <View className="mb-5">
-                <Text className="text-gray-300 text-xs font-semibold mb-1">
-                  Hourly Rental Rate (PKR)
-                </Text>
-                <TextInput
-                  className="bg-[#0B0F19] text-white px-4 py-3 rounded-xl border border-gray-800"
-                  placeholder="150"
-                  placeholderTextColor="#6B7280"
-                  value={newRate}
-                  onChangeText={setNewRate}
-                  keyboardType="numeric"
-                />
-              </View>
-
-              {/* Spot Photos (up to 3) */}
-              <View className="mb-5">
-                <View className="flex-row justify-between items-center mb-2">
-                  <Text className="text-gray-300 text-xs font-semibold">
-                    Spot Verification Photos ({spotPhotos.length}/3)
-                  </Text>
-                  <TouchableOpacity
-                    onPress={handlePickSpotPhoto}
-                    className="bg-[#10B981]/15 px-3 py-1 rounded-lg border border-[#10B981]/40"
-                  >
-                    <Text className="text-[#10B981] text-xs font-bold">
-                      + Add Photo
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                {spotPhotos.length > 0 && (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    <View className="flex-row gap-2">
-                      {spotPhotos.map((p, idx) => (
-                        <TouchableOpacity
-                          key={`${p.uri}-${idx}`}
-                          onPress={() =>
-                            setSpotPhotos((prev) =>
-                              prev.filter((_, i) => i !== idx),
-                            )
-                          }
-                          className="relative"
-                        >
-                          <Image
-                            source={{ uri: p.uri }}
-                            className="w-20 h-20 rounded-xl border border-gray-700"
-                            resizeMode="cover"
-                          />
-                          <View className="absolute top-1 right-1 bg-black/70 rounded-full px-1.5">
-                            <Text className="text-white text-[10px] font-bold">
-                              ✕
-                            </Text>
-                          </View>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  </ScrollView>
-                )}
-              </View>
-
-              {/* Availability Calendar Days */}
-              <View className="mb-4">
-                <Text className="text-gray-300 text-xs font-semibold mb-2">
-                  Available Days
-                </Text>
-                <View className="flex-row flex-wrap gap-1.5">
-                  {ALL_DAYS.map((day) => {
-                    const active = availableDays.includes(day);
-                    return (
-                      <TouchableOpacity
-                        key={day}
-                        onPress={() => toggleDay(day)}
-                        className={`px-3 py-1.5 rounded-lg border ${
-                          active
-                            ? 'bg-[#10B981] border-[#10B981]'
-                            : 'bg-[#0B0F19] border-gray-700'
-                        }`}
-                      >
-                        <Text
-                          className={`text-xs font-bold ${
-                            active ? 'text-[#0B0F19]' : 'text-gray-400'
-                          }`}
-                        >
-                          {day}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </View>
-
-              {/* Operating Hours Window */}
-              <View className="mb-6">
-                <Text className="text-gray-300 text-xs font-semibold mb-2">
-                  Operating Hours
-                </Text>
-                <View className="flex-row flex-wrap gap-2">
-                  {TIME_WINDOWS.map((win) => {
-                    const selected =
-                      timeWindow.start_hour === win.start_hour &&
-                      timeWindow.end_hour === win.end_hour;
-                    return (
-                      <TouchableOpacity
-                        key={win.label}
-                        onPress={() =>
-                          setTimeWindow({
-                            start_hour: win.start_hour,
-                            end_hour: win.end_hour,
-                          })
-                        }
-                        className={`px-3 py-2 rounded-xl border ${
-                          selected
-                            ? 'bg-[#10B981]/20 border-[#10B981]'
-                            : 'bg-[#0B0F19] border-gray-700'
-                        }`}
-                      >
-                        <Text
-                          className={`text-xs font-bold ${
-                            selected ? 'text-[#10B981]' : 'text-gray-400'
-                          }`}
-                        >
-                          {win.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </View>
-
-              {/* Submit Button */}
-              <TouchableOpacity
-                onPress={handleSaveSpot}
-                disabled={creatingSpot}
-                className="w-full bg-[#10B981] py-4 rounded-xl items-center active:opacity-90 mb-4"
+      {/* Availability Calendar Days */}
+      <View className="mb-4">
+        <Text className="text-muted dark:text-muted-night text-caption font-semibold mb-2">
+          Available Days
+        </Text>
+        <View className="flex-row flex-wrap gap-1.5">
+          {ALL_DAYS.map((day) => {
+            const active = availableDays.includes(day);
+            return (
+              <TouchableOpacity accessibilityRole="button"
+                key={day}
+                accessibilityState={{ selected: active }}
+                onPress={() => toggleDay(day)}
+                className={`px-3 min-h-12 justify-center rounded-control border ${
+                  active
+                    ? 'bg-brand border-outline dark:border-outline-night'
+                    : 'bg-ground dark:bg-ground-night border-line dark:border-line-night'
+                }`}
               >
-                {creatingSpot ? (
-                  <ActivityIndicator color="#0B0F19" />
-                ) : (
-                  <Text className="text-[#0B0F19] font-bold text-base">
-                    {editingSpotId ? 'Save Changes' : 'Submit Space Listing'}
-                  </Text>
-                )}
+                <Text
+                  className={`text-caption font-bold ${
+                    active ? 'text-onbrand' : 'text-muted dark:text-muted-night'
+                  }`}
+                >
+                  {day}
+                </Text>
               </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-    </View>
+            );
+          })}
+        </View>
+      </View>
+
+      {/* Operating Hours Window */}
+      <View className="mb-6">
+        <Text className="text-muted dark:text-muted-night text-caption font-semibold mb-2">
+          Operating Hours
+        </Text>
+        <View className="flex-row flex-wrap gap-2">
+          {TIME_WINDOWS.map((win) => {
+            const selected =
+              timeWindow.start_hour === win.start_hour &&
+              timeWindow.end_hour === win.end_hour;
+            return (
+              <TouchableOpacity accessibilityRole="button"
+                key={win.label}
+                onPress={() =>
+                  setTimeWindow({
+                    start_hour: win.start_hour,
+                    end_hour: win.end_hour,
+                  })
+                }
+                className={`px-3 py-2 rounded-control border ${
+                  selected
+                    ? 'bg-recessed dark:bg-recessed-night border-outline dark:border-outline-night'
+                    : 'bg-ground dark:bg-ground-night border-line dark:border-line-night'
+                }`}
+              >
+                <Text
+                  className={`text-caption font-bold ${
+                    selected ? 'text-ink dark:text-ink-night' : 'text-muted dark:text-muted-night'
+                  }`}
+                >
+                  {win.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+
+      {/* Submit Button */}
+      <TouchableOpacity accessibilityRole="button"
+        onPress={handleSaveSpot}
+        disabled={creatingSpot}
+        className="w-full bg-brand py-4 rounded-control items-center active:opacity-90 mb-4 disabled:opacity-50"
+      >
+        {creatingSpot ? (
+          <ActivityIndicator color={onBrand} />
+        ) : (
+          <Text className="text-onbrand font-bold text-base">
+            {editingSpotId ? 'Save Changes' : 'Submit Space Listing'}
+          </Text>
+        )}
+      </TouchableOpacity>
+      </Sheet>
+    </Page>
   );
 }

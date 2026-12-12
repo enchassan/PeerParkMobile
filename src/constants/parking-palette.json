@@ -1,0 +1,40 @@
+{
+  "brand": "#FFFF00",
+  "onBrand": "#171815",
+  "scrim": "rgba(17, 18, 15, 0.48)",
+  "route": "#3344B7",
+  "light": {
+    "ground": "#F0F0EE",
+    "surface": "#FFFFFF",
+    "recessed": "#E9E9E5",
+    "ink": "#171815",
+    "muted": "#555752",
+    "line": "#D8D9D3",
+    "outline": "#82847B",
+    "success": "#176044",
+    "successSurface": "#E1F0E8",
+    "warning": "#79500B",
+    "warningSurface": "#F7EDD8",
+    "danger": "#9B3032",
+    "dangerSurface": "#F9E7E7",
+    "info": "#344D89",
+    "infoSurface": "#E6EBF8"
+  },
+  "dark": {
+    "ground": "#171815",
+    "surface": "#22231F",
+    "recessed": "#30312C",
+    "ink": "#F5F5F1",
+    "muted": "#B9BBB1",
+    "line": "#42443C",
+    "outline": "#85877D",
+    "success": "#96DBB8",
+    "successSurface": "#233D31",
+    "warning": "#F3D299",
+    "warningSurface": "#433725",
+    "danger": "#FFB7B7",
+    "dangerSurface": "#482C2D",
+    "info": "#B3C6FF",
+    "infoSurface": "#2C3855"
+  }
+}

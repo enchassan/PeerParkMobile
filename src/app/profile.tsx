@@ -2,20 +2,28 @@ import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  TextInput,
-  TouchableOpacity,
-  ActivityIndicator,
+  StyleSheet,
   Alert,
   ScrollView,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { disconnectSocket } from '../services/socket';
 import { storage } from '../services/storage';
 import api from '../services/api';
 
+import { Field, LoadingPage, Page, PageHeader, ParkingButton, ParkingIcon } from '../components/parking-ui';
+import { useParkingFilters } from '../components/parking-filters';
+import { RoleDock } from '../components/role-dock';
+import { radius, size, space, type } from '../constants/parking';
+import { useParkingTheme } from '../hooks/use-parking-theme';
+
 export default function ProfileScreen() {
   const router = useRouter();
+  const colors = useParkingTheme();
+  const { reset: resetFilters } = useParkingFilters();
+  const [storedRole, setStoredRole] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -29,6 +37,7 @@ export default function ProfileScreen() {
   useEffect(() => {
     (async () => {
       try {
+        setStoredRole(await storage.getItem('userRole'));
         const res = await api.get('/auth/me');
         const profile = res.data?.user;
         if (profile) {
@@ -37,7 +46,7 @@ export default function ProfileScreen() {
           setPhoneNumber(profile.phone_number || '');
           await storage.setItem('userData', JSON.stringify(profile));
         }
-      } catch (err) {
+      } catch {
         const cached = await storage.getItem('userData');
         if (cached) {
           const parsed = JSON.parse(cached);
@@ -88,152 +97,77 @@ export default function ProfileScreen() {
   };
 
   const handleLogout = async () => {
+    disconnectSocket();
     await storage.deleteItem('userToken');
     await storage.deleteItem('userRole');
     await storage.deleteItem('userData');
-    router.replace('/' as any);
+    resetFilters();
+    if (router.canDismiss()) router.dismissAll();
+    router.replace('/');
   };
 
-  if (loading) {
-    return (
-      <View className="flex-1 justify-center items-center bg-[#0B0F19]">
-        <ActivityIndicator size="large" color="#10B981" />
-      </View>
-    );
-  }
+  if (loading) return <LoadingPage label="Loading your profile" />;
 
+  const host = (user?.role ?? storedRole) === 'Host';
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      className="flex-1 bg-[#0B0F19]"
-    >
-      <ScrollView
-        className="flex-1 px-5 pt-12 pb-10"
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* Header */}
-        <View className="flex-row items-center justify-between mb-6">
-          <TouchableOpacity
-            onPress={() => router.back()}
-            className="bg-[#1A2235] px-3.5 py-2 rounded-xl border border-gray-800"
-          >
-            <Text className="text-gray-300 text-xs font-semibold">← Back</Text>
-          </TouchableOpacity>
-          <Text className="text-white text-lg font-extrabold">My Profile</Text>
-          <View style={{ width: 60 }} />
-        </View>
-
-        {/* Identity Summary Card */}
-        <View className="bg-[#1A2235] p-5 rounded-3xl border border-gray-800 mb-6">
-          <Text className="text-white text-xl font-extrabold">
-            {user?.full_name || 'User'}
-          </Text>
-          <Text className="text-gray-400 text-xs mt-1">{user?.email}</Text>
-
-          <View className="flex-row items-center gap-2 mt-3">
-            <View className="bg-[#10B981]/15 px-3 py-1 rounded-full border border-[#10B981]/30">
-              <Text className="text-[#10B981] text-[11px] font-bold">
-                {user?.role || 'Driver'}
-              </Text>
+    <Page dock>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.fill}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
+          <View style={styles.content}>
+            <PageHeader title={host ? 'Host profile' : 'Driver profile'} />
+            <View style={[styles.identity, { backgroundColor: colors.surface, borderColor: colors.line }]}>
+              <View style={[styles.avatar, { backgroundColor: colors.recessed }]}>
+                <ParkingIcon name="profile" />
+              </View>
+              <View style={styles.identityCopy}>
+                <Text style={[styles.name, { color: colors.ink }]}>{user?.full_name || 'Your account'}</Text>
+                {user?.email && <Text style={[type.label, { color: colors.muted }]}>{user.email}</Text>}
+                {host && user && (
+                  <Text style={[styles.caption, { color: user.is_profile_verified ? colors.success : colors.warning }]}>
+                    {user.is_profile_verified ? 'CNIC verified' : 'CNIC verification pending'}
+                  </Text>
+                )}
+              </View>
             </View>
-            <View
-              className={`px-3 py-1 rounded-full border ${
-                user?.is_profile_verified
-                  ? 'bg-emerald-500/15 border-emerald-500/30'
-                  : 'bg-amber-500/15 border-amber-500/30'
-              }`}
-            >
-              <Text
-                className={`text-[11px] font-bold ${
-                  user?.is_profile_verified
-                    ? 'text-emerald-400'
-                    : 'text-amber-400'
-                }`}
-              >
-                {user?.is_profile_verified
-                  ? '✓ Verified'
-                  : '⏳ Verification Pending'}
-              </Text>
-            </View>
-          </View>
-
-          {!!user?.cnic_matrix?.cnic_number && (
-            <Text className="text-gray-400 text-xs mt-3 pt-3 border-t border-gray-800">
-              CNIC: {user.cnic_matrix.cnic_number}
-            </Text>
-          )}
-        </View>
-
-        {/* Edit Details Form */}
-        <View className="bg-[#1A2235] p-5 rounded-3xl border border-gray-800 mb-6">
-          <Text className="text-gray-300 text-xs font-bold uppercase tracking-wider mb-4">
-            Account Details
-          </Text>
-
-          <Text className="text-gray-400 text-xs mb-1">Full Name</Text>
-          <TextInput
-            value={fullName}
-            onChangeText={setFullName}
-            placeholder="Full Name"
-            placeholderTextColor="#6B7280"
-            className="bg-[#0B0F19] text-white px-4 py-3 rounded-xl border border-gray-800 mb-4"
-          />
-
-          <Text className="text-gray-400 text-xs mb-1">Phone Number</Text>
-          <TextInput
-            value={phoneNumber}
-            onChangeText={setPhoneNumber}
-            placeholder="+923001234567"
-            placeholderTextColor="#6B7280"
-            keyboardType="phone-pad"
-            className="bg-[#0B0F19] text-white px-4 py-3 rounded-xl border border-gray-800 mb-5"
-          />
-
-          <Text className="text-gray-300 text-xs font-bold uppercase tracking-wider mb-3 pt-3 border-t border-gray-800">
-            Change Password (Optional)
-          </Text>
-
-          <TextInput
-            value={currentPassword}
-            onChangeText={setCurrentPassword}
-            placeholder="Current Password"
-            placeholderTextColor="#6B7280"
-            secureTextEntry
-            className="bg-[#0B0F19] text-white px-4 py-3 rounded-xl border border-gray-800 mb-3"
-          />
-
-          <TextInput
-            value={newPassword}
-            onChangeText={setNewPassword}
-            placeholder="New Password (min 6 chars)"
-            placeholderTextColor="#6B7280"
-            secureTextEntry
-            className="bg-[#0B0F19] text-white px-4 py-3 rounded-xl border border-gray-800 mb-5"
-          />
-
-          <TouchableOpacity
-            onPress={handleSaveProfile}
-            disabled={saving}
-            className="w-full bg-[#10B981] py-3.5 rounded-xl items-center"
-          >
-            {saving ? (
-              <ActivityIndicator color="#0B0F19" />
-            ) : (
-              <Text className="text-[#0B0F19] font-extrabold text-sm">
-                Save Changes
-              </Text>
+            {!!user?.cnic_matrix?.cnic_number && (
+              <Text style={[type.caption, { color: colors.muted }]}>CNIC {user.cnic_matrix.cnic_number}</Text>
             )}
-          </TouchableOpacity>
-        </View>
-
-        {/* Sign Out */}
-        <TouchableOpacity
-          onPress={handleLogout}
-          className="w-full bg-rose-500/15 py-3.5 rounded-xl items-center border border-rose-500/30 mb-10"
-        >
-          <Text className="text-rose-400 font-bold text-sm">Sign Out</Text>
-        </TouchableOpacity>
-      </ScrollView>
-    </KeyboardAvoidingView>
+            <View style={styles.group}>
+              <Text accessibilityRole="header" style={[styles.name, { color: colors.ink }]}>Contact details</Text>
+              <Field label="Full name" value={fullName} onChangeText={setFullName} autoComplete="name" />
+              <Field label="Phone number" value={phoneNumber} onChangeText={setPhoneNumber}
+                autoComplete="tel" keyboardType="phone-pad" />
+            </View>
+            <View style={[styles.group, styles.password, { borderColor: colors.line }]}>
+              <Text accessibilityRole="header" style={[styles.name, { color: colors.ink }]}>Change password</Text>
+              <Text style={[type.caption, { color: colors.muted }]}>Optional. Use at least six characters for your new password.</Text>
+              <Field label="Current password" value={currentPassword} onChangeText={setCurrentPassword}
+                autoComplete="current-password" secureTextEntry />
+              <Field label="New password" value={newPassword} onChangeText={setNewPassword}
+                autoComplete="new-password" secureTextEntry />
+            </View>
+            <ParkingButton label="Save changes" onPress={handleSaveProfile} busy={saving} />
+            <ParkingButton label="Sign out" onPress={handleLogout} secondary />
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+      <RoleDock role={host ? 'Host' : 'Driver'} current="profile" />
+    </Page>
   );
 }
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  scroll: { paddingHorizontal: space.page, paddingVertical: space.lg },
+  content: { alignSelf: 'center', width: '100%', maxWidth: 560, gap: space.lg },
+  identity: {
+    flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg,
+    borderWidth: 1, borderRadius: radius.panel,
+  },
+  avatar: { width: size.touch, height: size.touch, borderRadius: radius.round, alignItems: 'center', justifyContent: 'center' },
+  identityCopy: { flex: 1, gap: space.xxs },
+  name: { ...type.body, fontWeight: '700' },
+  caption: { ...type.caption, fontWeight: '600' },
+  group: { gap: space.md },
+  password: { borderTopWidth: size.line, paddingTop: space.lg },
+});

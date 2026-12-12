@@ -1,23 +1,18 @@
 import { Stack } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { ParkingFilterProvider } from '../components/parking-filters';
+import { useColorScheme } from '../hooks/use-color-scheme';
+import { useParkingTheme } from '../hooks/use-parking-theme';
 import '../global.css';
 
 export default function RootLayout() {
+  const colors = useParkingTheme();
+  const dark = useColorScheme() === 'dark';
+
   return (
-    <Stack>
-      {/* Login Screen */}
-      <Stack.Screen name="index" options={{ headerShown: false }} />
-
-      {/* Driver Map View */}
-      <Stack.Screen name="explore" options={{ headerShown: false }} />
-
-      {/* Driver Bookings & State Tracker */}
-      <Stack.Screen name="bookings" options={{ headerShown: false }} />
-
-      {/* Host Dashboard */}
-      <Stack.Screen name="host" options={{ headerShown: false }} />
-
-      {/* User Profile */}
-      <Stack.Screen name="profile" options={{ headerShown: false }} />
-    </Stack>
+    <ParkingFilterProvider>
+      <StatusBar style={dark ? 'light' : 'dark'} />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.ground } }} />
+    </ParkingFilterProvider>
   );
 }

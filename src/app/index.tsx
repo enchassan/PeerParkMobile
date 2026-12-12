@@ -2,9 +2,8 @@ import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  TextInput,
   TouchableOpacity,
-  ActivityIndicator,
+  StyleSheet,
   Alert,
   ScrollView,
   KeyboardAvoidingView,
@@ -16,11 +15,16 @@ import { useRouter } from 'expo-router';
 import { storage } from '../services/storage';
 import api from '../services/api';
 
+import { Field, LoadingPage, Page, PageHeader, ParkingButton } from '../components/parking-ui';
+import { brand, onBrand, radius, size, space, type } from '../constants/parking';
+import { useParkingTheme } from '../hooks/use-parking-theme';
+
 type AuthMode = 'login' | 'register';
 type UserRole = 'Driver' | 'Host';
 
 export default function AuthScreen() {
   const router = useRouter();
+  const colors = useParkingTheme();
 
   // Mode and Role state
   const [mode, setMode] = useState<AuthMode>('login');
@@ -66,7 +70,7 @@ export default function AuthScreen() {
     };
 
     checkExistingSession();
-  }, []);
+  }, [router]);
 
   // Pick or capture CNIC front/back image
   const pickCnicImage = (side: 'front' | 'back') => {
@@ -255,267 +259,159 @@ export default function AuthScreen() {
     }
   };
 
-  if (checkingSession) {
-    return (
-      <View className="flex-1 justify-center items-center bg-[#0B0F19]">
-        <ActivityIndicator size="large" color="#10B981" />
-      </View>
-    );
-  }
+  if (checkingSession) return <LoadingPage label="Opening PeerPark" />;
 
+  const registering = mode === 'register';
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      className="flex-1 bg-[#0B0F19]"
-    >
-      <ScrollView
-        contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
-        className="px-6 py-12"
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* Brand Header */}
-        <View className="mb-8">
-          <View className="flex-row items-center gap-2 mb-2">
-            <View className="h-3 w-3 rounded-full bg-[#10B981]" />
-            <Text className="text-xs uppercase tracking-[0.25em] text-[#10B981] font-semibold">
-              Peer-to-Peer Parking
-            </Text>
-          </View>
-          <Text className="text-4xl font-extrabold text-white">PeerPark</Text>
-          <Text className="text-gray-400 mt-2 text-sm">
-            {mode === 'login'
-              ? 'Sign in to access your parking dashboard.'
-              : 'Join Lahore’s crowdsourced parking network.'}
-          </Text>
-        </View>
-
-        {/* Mode Switcher Tabs */}
-        <View className="flex-row bg-[#1A2235] p-1 rounded-2xl mb-6 border border-gray-800">
-          <TouchableOpacity
-            onPress={() => setMode('login')}
-            className={`flex-1 py-3 rounded-xl items-center ${
-              mode === 'login' ? 'bg-[#10B981]' : ''
-            }`}
-          >
-            <Text
-              className={`font-semibold text-sm ${
-                mode === 'login' ? 'text-[#0B0F19]' : 'text-gray-400'
-              }`}
-            >
-              Sign In
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setMode('register')}
-            className={`flex-1 py-3 rounded-xl items-center ${
-              mode === 'register' ? 'bg-[#10B981]' : ''
-            }`}
-          >
-            <Text
-              className={`font-semibold text-sm ${
-                mode === 'register' ? 'text-[#0B0F19]' : 'text-gray-400'
-              }`}
-            >
-              Create Account
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Registration Role Selector */}
-        {mode === 'register' && (
-          <View className="mb-6">
-            <Text className="text-xs text-gray-400 uppercase font-semibold tracking-wider mb-2">
-              Select Your Role
-            </Text>
-            <View className="flex-row gap-3">
-              <TouchableOpacity
-                onPress={() => setRole('Driver')}
-                className={`flex-1 p-4 rounded-2xl border ${
-                  role === 'Driver'
-                    ? 'border-[#10B981] bg-[#10B981]/10'
-                    : 'border-gray-800 bg-[#1A2235]'
-                }`}
-              >
-                <Text
-                  className={`font-bold text-base ${
-                    role === 'Driver' ? 'text-[#10B981]' : 'text-white'
-                  }`}
-                >
-                  🚗 Driver
-                </Text>
-                <Text className="text-xs text-gray-400 mt-1">
-                  Find & book parking
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => setRole('Host')}
-                className={`flex-1 p-4 rounded-2xl border ${
-                  role === 'Host'
-                    ? 'border-[#10B981] bg-[#10B981]/10'
-                    : 'border-gray-800 bg-[#1A2235]'
-                }`}
-              >
-                <Text
-                  className={`font-bold text-base ${
-                    role === 'Host' ? 'text-[#10B981]' : 'text-white'
-                  }`}
-                >
-                  🏠 Host
-                </Text>
-                <Text className="text-xs text-gray-400 mt-1">
-                  Rent empty driveway
-                </Text>
-              </TouchableOpacity>
+    <Page>
+      <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+          <View style={styles.content}>
+            <View style={styles.brandLockup}>
+              <View style={styles.parkingMark}>
+                <Text style={styles.parkingLetter}>P</Text>
+              </View>
+              <Text style={[styles.wordmark, { color: colors.ink }]}>PeerPark</Text>
             </View>
-          </View>
-        )}
+            <PageHeader
+              title={registering ? 'Create your account' : 'Welcome to PeerPark'}
+              detail={registering
+                ? 'Find a place to park or list your own space.'
+                : 'Find and book parking across Lahore.'}
+            />
 
-        {/* Input Fields */}
-        <View className="space-y-4">
-          {mode === 'register' && (
-            <View>
-              <Text className="text-xs text-gray-400 mb-1 ml-1">Full Name</Text>
-              <TextInput
-                className="w-full bg-[#1A2235] text-white px-4 py-3.5 rounded-xl border border-gray-800 focus:border-[#10B981]"
-                placeholder="e.g. Hassan Mirza"
-                placeholderTextColor="#6B7280"
-                value={fullName}
-                onChangeText={setFullName}
+            <View accessibilityRole="tablist" style={[styles.modeBar, { backgroundColor: colors.recessed }]}>
+              {(['login', 'register'] as const).map((option) => {
+                const selected = mode === option;
+                return (
+                  <TouchableOpacity activeOpacity={0.72}
+                    key={option}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    onPress={() => setMode(option)}
+                    style={[
+                      styles.modeTab,
+                      { backgroundColor: selected ? colors.surface : 'transparent' },
+                    ]}
+                  >
+                    <Text style={[styles.label, { color: selected ? colors.ink : colors.muted }]}>
+                      {option === 'login' ? 'Sign in' : 'Register'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <View style={styles.form}>
+              {registering && (
+                <>
+                  <View style={styles.roleGroup}>
+                    <Text style={[styles.label, { color: colors.ink }]}>How will you use PeerPark?</Text>
+                    <View accessibilityRole="radiogroup" style={styles.columns}>
+                      {(['Driver', 'Host'] as const).map((option) => {
+                        const selected = role === option;
+                        return (
+                          <TouchableOpacity activeOpacity={0.72}
+                            key={option}
+                            accessibilityRole="radio"
+                            accessibilityState={{ checked: selected }}
+                            accessibilityLabel={option}
+                            onPress={() => setRole(option)}
+                            style={[styles.role, {
+                              backgroundColor: selected ? brand : colors.surface,
+                              borderColor: selected ? onBrand : colors.outline,
+                            }]}
+                          >
+                            <Text style={[styles.label, { color: selected ? onBrand : colors.ink }]}>{option}</Text>
+                            <Text style={[type.caption, { color: selected ? onBrand : colors.muted }]}>
+                              {option === 'Driver' ? 'Book parking' : 'List your space'}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+                  <Field label="Full name" value={fullName} onChangeText={setFullName} autoComplete="name" />
+                </>
+              )}
+              <Field
+                label="Email address"
+                value={email}
+                onChangeText={setEmail}
+                autoCapitalize="none"
+                autoComplete="email"
+                keyboardType="email-address"
+              />
+              {registering && (
+                <Field label="Phone number" value={phone} onChangeText={setPhone}
+                  keyboardType="phone-pad" autoComplete="tel" placeholder="+92" />
+              )}
+              {registering && role === 'Host' && (
+                <>
+                  <Field label="CNIC number" value={cnicNumber} onChangeText={setCnicNumber}
+                    keyboardType="numbers-and-punctuation" placeholder="XXXXX-XXXXXXX-X" />
+                  <View style={styles.roleGroup}>
+                    <Text style={[styles.label, { color: colors.ink }]}>CNIC photos</Text>
+                    <Text style={[type.caption, { color: colors.muted }]}>Upload both sides for host verification.</Text>
+                    <View style={styles.columns}>
+                      {(['front', 'back'] as const).map((side) => {
+                        const photo = side === 'front' ? cnicFront : cnicBack;
+                        return (
+                          <TouchableOpacity activeOpacity={0.72}
+                            key={side}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${photo ? 'Replace' : 'Upload'} CNIC ${side}`}
+                            onPress={() => pickCnicImage(side)}
+                            style={[styles.upload, {
+                              borderColor: colors.outline, backgroundColor: colors.surface,
+                            }]}
+                          >
+                            {photo
+                              ? <Image source={{ uri: photo.uri }} style={styles.uploadImage} resizeMode="cover" />
+                              : <Text style={[styles.label, { color: colors.ink }]}>Add {side}</Text>}
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+                </>
+              )}
+              <Field label="Password" value={password} onChangeText={setPassword}
+                autoCapitalize="none" autoComplete={registering ? 'new-password' : 'current-password'} secureTextEntry />
+              <ParkingButton
+                label={registering ? `Create ${role.toLowerCase()} account` : 'Sign in'}
+                onPress={registering ? handleRegister : handleLogin}
+                busy={loading}
               />
             </View>
-          )}
-
-          <View>
-            <Text className="text-xs text-gray-400 mb-1 ml-1">
-              Email Address
-            </Text>
-            <TextInput
-              className="w-full bg-[#1A2235] text-white px-4 py-3.5 rounded-xl border border-gray-800 focus:border-[#10B981]"
-              placeholder="e.g. hassan@peerpark.com"
-              placeholderTextColor="#6B7280"
-              value={email}
-              onChangeText={setEmail}
-              autoCapitalize="none"
-              keyboardType="email-address"
-            />
           </View>
-
-          {mode === 'register' && (
-            <View>
-              <Text className="text-xs text-gray-400 mb-1 ml-1">
-                Phone Number
-              </Text>
-              <TextInput
-                className="w-full bg-[#1A2235] text-white px-4 py-3.5 rounded-xl border border-gray-800 focus:border-[#10B981]"
-                placeholder="+92 300 1234567"
-                placeholderTextColor="#6B7280"
-                value={phone}
-                onChangeText={setPhone}
-                keyboardType="phone-pad"
-              />
-            </View>
-          )}
-
-          {mode === 'register' && role === 'Host' && (
-            <>
-              <View>
-                <Text className="text-xs text-gray-400 mb-1 ml-1">
-                  CNIC Number
-                </Text>
-                <TextInput
-                  className="w-full bg-[#1A2235] text-white px-4 py-3.5 rounded-xl border border-gray-800 focus:border-[#10B981]"
-                  placeholder="35201-1234567-1"
-                  placeholderTextColor="#6B7280"
-                  value={cnicNumber}
-                  onChangeText={setCnicNumber}
-                  keyboardType="numbers-and-punctuation"
-                />
-              </View>
-
-              <View>
-                <Text className="text-xs text-gray-400 mb-2 ml-1">
-                  CNIC Photos (Front &amp; Back Required)
-                </Text>
-                <View className="flex-row gap-3">
-                  <TouchableOpacity
-                    onPress={() => pickCnicImage('front')}
-                    className="flex-1 h-28 bg-[#1A2235] rounded-xl border border-dashed border-gray-700 items-center justify-center overflow-hidden"
-                  >
-                    {cnicFront ? (
-                      <Image
-                        source={{ uri: cnicFront.uri }}
-                        className="w-full h-full"
-                        resizeMode="cover"
-                      />
-                    ) : (
-                      <Text className="text-xs text-[#10B981] font-semibold text-center px-2">
-                        📷 Tap to Upload{'\n'}CNIC Front
-                      </Text>
-                    )}
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    onPress={() => pickCnicImage('back')}
-                    className="flex-1 h-28 bg-[#1A2235] rounded-xl border border-dashed border-gray-700 items-center justify-center overflow-hidden"
-                  >
-                    {cnicBack ? (
-                      <Image
-                        source={{ uri: cnicBack.uri }}
-                        className="w-full h-full"
-                        resizeMode="cover"
-                      />
-                    ) : (
-                      <Text className="text-xs text-[#10B981] font-semibold text-center px-2">
-                        📷 Tap to Upload{'\n'}CNIC Back
-                      </Text>
-                    )}
-                  </TouchableOpacity>
-                </View>
-              </View>
-            </>
-          )}
-
-          <View>
-            <Text className="text-xs text-gray-400 mb-1 ml-1">Password</Text>
-            <TextInput
-              className="w-full bg-[#1A2235] text-white px-4 py-3.5 rounded-xl border border-gray-800 focus:border-[#10B981]"
-              placeholder="••••••••"
-              placeholderTextColor="#6B7280"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-            />
-          </View>
-        </View>
-
-        {/* Submit Button */}
-        <TouchableOpacity
-          className="w-full bg-[#10B981] py-4 rounded-xl items-center mt-8 active:opacity-90"
-          onPress={mode === 'login' ? handleLogin : handleRegister}
-          disabled={loading}
-        >
-          {loading ? (
-            <ActivityIndicator color="#0B0F19" />
-          ) : (
-            <Text className="text-[#0B0F19] font-bold text-base">
-              {mode === 'login'
-                ? 'Sign In'
-                : role === 'Driver'
-                  ? 'Create Driver Account'
-                  : 'Register as Host'}
-            </Text>
-          )}
-        </TouchableOpacity>
-
-        {/* Footer info */}
-        <View className="mt-8 items-center">
-          <Text className="text-xs text-gray-500 text-center">
-            Secured by JWT Authentication &amp; End-to-End Encryption
-          </Text>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </Page>
   );
 }
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  scroll: { flexGrow: 1, paddingHorizontal: space.page, paddingVertical: space.xl },
+  content: { width: '100%', maxWidth: 460, alignSelf: 'center' },
+  brandLockup: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: space.section },
+  parkingMark: {
+    width: 36, height: 36, borderRadius: radius.small, alignItems: 'center',
+    justifyContent: 'center', backgroundColor: brand,
+  },
+  parkingLetter: { ...type.body, color: onBrand, fontWeight: '800' },
+  wordmark: { ...type.body, fontWeight: '800' },
+  modeBar: { flexDirection: 'row', gap: space.xs, padding: space.xs, borderRadius: radius.panel, marginBottom: space.xl },
+  modeTab: { flex: 1, minHeight: size.touch, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  label: { ...type.label, fontWeight: '700' },
+  columns: { flexDirection: 'row', gap: space.sm },
+  roleGroup: { gap: space.sm },
+  role: { flex: 1, gap: space.xs, borderWidth: 1, borderRadius: radius.panel, padding: space.md },
+  upload: {
+    flex: 1, height: 76, borderWidth: 1, borderStyle: 'dashed', borderRadius: radius.control,
+    alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+  },
+  uploadImage: { width: '100%', height: '100%' },
+  form: { gap: space.lg },
+});

@@ -6,19 +6,22 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
-  Modal,
   ScrollView,
   RefreshControl,
   Platform,
   Linking,
-  TextInput,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { storage } from '../services/storage';
 import api from '../services/api';
+import { Field, LoadingPage, Page, PageHeader, Sheet, StatusLabel } from '../components/parking-ui';
+import { RoleDock } from '../components/role-dock';
+import { onBrand, space } from '../constants/parking';
+import { useParkingTheme } from '../hooks/use-parking-theme';
+
 import { exportBookingInvoicePdf } from '../utils/invoicePdf';
 
-type TabType = 'active' | 'pending' | 'completed';
+type TabType = 'pending' | 'confirmed' | 'active' | 'completed';
 type PaymentGateway = 'JazzCash' | 'EasyPaisa';
 
 interface Booking {
@@ -63,8 +66,10 @@ interface Booking {
 
 export default function BookingsScreen() {
   const router = useRouter();
+  const colors = useParkingTheme();
 
-  const [tab, setTab] = useState<TabType>('active');
+  const { tab: requestedTab } = useLocalSearchParams<{ tab?: string }>();
+  const [tab, setTab] = useState<TabType>(requestedTab === 'pending' ? 'pending' : 'confirmed');
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -143,7 +148,7 @@ export default function BookingsScreen() {
   }, []);
 
   useEffect(() => {
-    loadBookings();
+    void Promise.resolve().then(loadBookings);
   }, [loadBookings]);
 
   useEffect(() => {
@@ -250,7 +255,7 @@ export default function BookingsScreen() {
       setPayModalBooking(null);
       setWalletNumber('');
       setMpin('');
-      setTab('active');
+      setTab('confirmed');
       await loadBookings();
 
       Alert.alert(
@@ -274,6 +279,7 @@ export default function BookingsScreen() {
       const updated = response.data?.booking;
 
       setActiveSession(updated);
+      setTab('active');
       setBookings((prev) =>
         prev.map((b) =>
           b._id === bookingId
@@ -387,11 +393,11 @@ export default function BookingsScreen() {
     }
   };
 
-  const activeList = bookings.filter((b) =>
-    ['Awaiting_Payment', 'Confirmed', 'Active_Parking'].includes(
-      b.booking_status,
-    ),
+  const activeList = bookings.filter((booking) => booking.booking_status === 'Active_Parking');
+  const confirmedList = bookings.filter((booking) =>
+    ['Awaiting_Payment', 'Confirmed'].includes(booking.booking_status),
   );
+  const currentList = tab === 'confirmed' ? confirmedList : activeList;
   const pendingList = bookings.filter((b) => b.booking_status === 'Pending');
   const completedList = bookings.filter((b) =>
     ['Completed', 'Declined', 'Cancelled', 'Expired'].includes(
@@ -399,63 +405,30 @@ export default function BookingsScreen() {
     ),
   );
 
-  if (loading) {
-    return (
-      <View className="flex-1 justify-center items-center bg-[#0B0F19]">
-        <ActivityIndicator size="large" color="#10B981" />
-        <Text className="text-gray-400 mt-3 text-sm">
-          Syncing reservations...
-        </Text>
-      </View>
-    );
-  }
+  if (loading) return <LoadingPage label="Loading your bookings" />;
 
   return (
-    <View className="flex-1 bg-[#0B0F19]">
-      <View className="flex-1 px-5 pt-12 pb-6">
-        {/* Header */}
-        <View className="flex-row items-center justify-between mb-6">
-          <View>
-            <Text className="text-xs uppercase tracking-wider text-[#10B981] font-semibold">
-              Driver Portal
-            </Text>
-            <Text className="text-2xl font-extrabold text-white">
-              My Bookings
-            </Text>
-          </View>
-
-          <TouchableOpacity
-            onPress={() => router.replace('/explore' as any)}
-            className="bg-[#1A2235] px-3.5 py-2 rounded-xl border border-gray-800"
-          >
-            <Text className="text-gray-300 text-xs font-semibold">
-              🗺️ Live Map
-            </Text>
-          </TouchableOpacity>
-        </View>
+    <Page dock>
+      <View className="flex-1 px-5 pt-4">
+        <PageHeader title="My bookings" />
 
         {/* Tab Switcher */}
-        <View className="flex-row bg-[#1A2235] p-1 rounded-2xl mb-6 border border-gray-800">
-          {(['active', 'pending', 'completed'] as TabType[]).map((t) => (
-            <TouchableOpacity
+        <View accessibilityRole="tablist" className="flex-row bg-recessed dark:bg-recessed-night p-1 rounded-panel mb-4">
+          {(['pending', 'confirmed', 'active', 'completed'] as const).map((t) => (
+            <TouchableOpacity accessibilityRole="tab" accessibilityState={{ selected: tab === t }}
               key={t}
               onPress={() => setTab(t)}
-              className={`flex-1 py-2.5 rounded-xl items-center ${
-                tab === t ? 'bg-[#10B981]' : ''
+              className={`flex-1 min-h-12 px-1 py-2 rounded-control items-center justify-center ${
+                tab === t ? 'bg-surface dark:bg-surface-night' : ''
               }`}
             >
               <Text
-                className={`text-xs font-bold capitalize ${
-                  tab === t ? 'text-[#0B0F19]' : 'text-gray-400'
+                className={`text-caption font-bold capitalize text-center ${
+                  tab === t ? 'text-ink dark:text-ink-night' : 'text-muted dark:text-muted-night'
                 }`}
               >
                 {t}
-                {t === 'active' &&
-                  activeList.length > 0 &&
-                  ` (${activeList.length})`}
-                {t === 'pending' &&
-                  pendingList.length > 0 &&
-                  ` (${pendingList.length})`}
+
               </Text>
             </TouchableOpacity>
           ))}
@@ -464,33 +437,34 @@ export default function BookingsScreen() {
         {/* Content List */}
         <ScrollView
           className="flex-1"
+          contentContainerStyle={{ paddingBottom: space.lg }}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
               onRefresh={onRefresh}
-              tintColor="#10B981"
+              tintColor={colors.ink}
             />
           }
         >
           {/* TAB 1: ACTIVE & AWAITING PAYMENT */}
-          {tab === 'active' && (
-            <View className="space-y-4">
-              {activeList.length === 0 ? (
-                <View className="bg-[#1A2235]/60 p-8 rounded-3xl border border-gray-800 items-center">
-                  <Text className="text-gray-400 text-sm">
-                    No active parking sessions right now.
+          {(tab === 'active' || tab === 'confirmed') && (
+            <View className="gap-4">
+              {currentList.length === 0 ? (
+                <View className="bg-surface dark:bg-surface-night p-8 rounded-panel border border-line dark:border-line-night items-center">
+                  <Text className="text-muted dark:text-muted-night text-label">
+                    {tab === 'confirmed' ? 'No bookings awaiting payment or check-in.' : 'You have no active parking sessions.'}
                   </Text>
-                  <TouchableOpacity
-                    onPress={() => router.replace('/explore' as any)}
-                    className="mt-4 bg-[#10B981] px-5 py-2.5 rounded-xl"
+                  <TouchableOpacity accessibilityRole="button"
+                    onPress={() => router.dismissTo('/explore')}
+                    className="mt-4 bg-brand px-5 py-2.5 rounded-control"
                   >
-                    <Text className="text-[#0B0F19] font-bold text-xs">
+                    <Text className="text-onbrand font-bold text-caption">
                       Find Parking on Map
                     </Text>
                   </TouchableOpacity>
                 </View>
               ) : (
-                activeList.map((b) => {
+                currentList.map((b) => {
                   const isAwaitingPayment =
                     b.booking_status === 'Awaiting_Payment';
                   const isParkingNow = b.booking_status === 'Active_Parking';
@@ -498,140 +472,114 @@ export default function BookingsScreen() {
                   return (
                     <View
                       key={b._id}
-                      className={`bg-[#1A2235] p-5 rounded-3xl border shadow-xl ${
-                        isAwaitingPayment
-                          ? 'border-amber-500/50'
-                          : 'border-gray-800'
-                      }`}
+                      className="bg-surface dark:bg-surface-night p-5 rounded-panel border border-line dark:border-line-night"
                     >
-                      <View className="flex-row items-center justify-between mb-3">
-                        <View className="flex-row items-center gap-2">
-                          <View
-                            className={`h-2.5 w-2.5 rounded-full ${
-                              isAwaitingPayment
-                                ? 'bg-amber-400'
-                                : isParkingNow
-                                  ? 'bg-sky-400'
-                                  : 'bg-emerald-400'
-                            }`}
-                          />
-                          <Text
-                            className={`text-xs font-bold uppercase tracking-wider ${
-                              isAwaitingPayment
-                                ? 'text-amber-400'
-                                : isParkingNow
-                                  ? 'text-sky-400'
-                                  : 'text-emerald-400'
-                            }`}
-                          >
-                            {isAwaitingPayment
-                              ? 'Host Approved • Pay to Confirm'
-                              : isParkingNow
-                                ? 'Active Parking'
-                                : 'Confirmed • Escrow Locked'}
-                          </Text>
-                        </View>
+                      <View className="flex-row flex-wrap items-center justify-between gap-2 mb-3">
+                        <StatusLabel
+                          state={isAwaitingPayment ? 'pending' : isParkingNow ? 'active' : 'confirmed'}
+                          label={isAwaitingPayment ? 'Payment due' : isParkingNow ? 'Parking active' : 'Confirmed · Escrow held'}
+                        />
 
-                        <Text className="text-white font-extrabold text-sm">
+                        <Text className="text-ink dark:text-ink-night font-extrabold text-label">
                           Rs. {b.total_fee}
                         </Text>
                       </View>
 
-                      <Text className="text-white text-lg font-bold">
+                      <Text className="text-ink dark:text-ink-night text-lg font-bold">
                         {b.spot_id?.street_address || 'Designated Parking Spot'}
                       </Text>
 
                       <View className="flex-row items-center justify-between mt-1">
-                        <Text className="text-gray-400 text-xs flex-1 pr-2">
+                        <Text className="text-muted dark:text-muted-night text-caption flex-1 pr-2">
                           Host: {b.host_id?.full_name || 'Verified Host'} •{' '}
                           {b.host_id?.phone_number || 'N/A'}
                         </Text>
                         {!!b.host_id?.phone_number && (
-                          <TouchableOpacity
+                          <TouchableOpacity accessibilityRole="button"
                             onPress={() =>
                               handleCallPhone(b.host_id?.phone_number)
                             }
-                            className="bg-[#10B981]/15 px-2.5 py-1 rounded-lg border border-[#10B981]/40"
+                            className="bg-recessed dark:bg-recessed-night px-3 min-h-12 justify-center rounded-control border border-outline dark:border-outline-night"
                           >
-                            <Text className="text-[#10B981] text-[11px] font-bold">
-                              📞 Call
+                            <Text className="text-ink dark:text-ink-night text-caption font-bold">
+                              Call
                             </Text>
                           </TouchableOpacity>
                         )}
                       </View>
 
                       {b.spot_id?.special_instructions ? (
-                        <Text className="text-gray-300 text-xs mt-1.5 bg-[#0B0F19] p-2.5 rounded-xl border border-gray-800">
-                          📝 {b.spot_id.special_instructions}
+                        <Text className="text-muted dark:text-muted-night text-caption mt-1.5 bg-ground dark:bg-ground-night p-2.5 rounded-control border border-line dark:border-line-night">
+                          {b.spot_id.special_instructions}
                         </Text>
                       ) : null}
 
                       {/* Live Ticking Timer Display */}
                       {isParkingNow && (
-                        <View className="my-5 bg-[#0B0F19] py-5 px-4 rounded-2xl border border-gray-800 items-center">
-                          <Text className="text-gray-400 text-xs uppercase tracking-widest font-semibold mb-1">
-                            Elapsed Duration
+                        <View className="my-5 bg-ground dark:bg-ground-night py-5 px-4 rounded-panel border border-line dark:border-line-night items-center">
+                          <Text className="text-muted dark:text-muted-night text-caption font-semibold mb-1">
+                            Time parked
                           </Text>
-                          <Text className="text-3xl font-mono font-extrabold text-[#10B981]">
+                          <Text className="text-3xl font-bold text-ink dark:text-ink-night" style={{ fontVariant: ['tabular-nums'] }}>
                             {formatTimer(secondsElapsed)}
                           </Text>
                         </View>
                       )}
 
                       {/* Action Triggers */}
-                      <View className="mt-4 pt-4 border-t border-gray-800 flex-row gap-2">
+                      <View className="mt-4 pt-4 border-t border-line dark:border-line-night flex-row flex-wrap gap-2">
                         {isAwaitingPayment ? (
                           <>
-                            <TouchableOpacity
+                            <TouchableOpacity accessibilityRole="button"
                               onPress={() => setPayModalBooking(b)}
-                              className="flex-1 bg-amber-400 py-3.5 rounded-xl items-center"
+                              className="flex-1 bg-brand py-3.5 rounded-control items-center"
                             >
-                              <Text className="text-[#0B0F19] font-extrabold text-sm">
-                                💳 Authorize Payment (Rs. {b.total_fee})
+                              <Text className="text-onbrand font-extrabold text-label">
+                                Authorize payment
                               </Text>
                             </TouchableOpacity>
-                            <TouchableOpacity
+                            <TouchableOpacity accessibilityRole="button"
                               onPress={() => handleCancelBooking(b._id)}
-                              className="bg-rose-500/15 px-3.5 py-3.5 rounded-xl items-center border border-rose-500/30"
+                              className="bg-dangerSurface dark:bg-dangerSurface-night px-3.5 py-3.5 rounded-control items-center border border-line dark:border-line-night"
                             >
-                              <Text className="text-rose-400 font-bold text-sm">
+                              <Text className="text-danger dark:text-danger-night font-bold text-label">
                                 Cancel
                               </Text>
                             </TouchableOpacity>
                           </>
                         ) : !isParkingNow ? (
                           <>
-                            <TouchableOpacity
+                            <TouchableOpacity accessibilityRole="button"
                               onPress={() => handleGetDirections(b)}
-                              className="bg-[#0B0F19] px-3.5 py-3.5 rounded-xl items-center border border-[#10B981]/40"
+                              className="bg-ground dark:bg-ground-night px-3.5 py-3.5 rounded-control items-center border border-outline dark:border-outline-night"
                             >
-                              <Text className="text-[#10B981] font-bold text-sm">
-                                🧭 Directions
+                              <Text className="text-ink dark:text-ink-night font-bold text-label">
+                                Directions
                               </Text>
                             </TouchableOpacity>
-                            <TouchableOpacity
+                            <TouchableOpacity accessibilityRole="button"
                               onPress={() => handleCheckIn(b._id)}
-                              className="flex-1 bg-[#10B981] py-3.5 rounded-xl items-center"
+                              className="flex-1 bg-brand py-3.5 rounded-control items-center"
                             >
-                              <Text className="text-[#0B0F19] font-bold text-sm">
+                              <Text className="text-onbrand font-bold text-label">
                                 Check-In
                               </Text>
                             </TouchableOpacity>
-                            <TouchableOpacity
+                            <TouchableOpacity accessibilityRole="button"
                               onPress={() => handleCancelBooking(b._id)}
-                              className="bg-rose-500/15 px-3.5 py-3.5 rounded-xl items-center border border-rose-500/30"
+                              className="bg-dangerSurface dark:bg-dangerSurface-night px-3.5 py-3.5 rounded-control items-center border border-line dark:border-line-night"
                             >
-                              <Text className="text-rose-400 font-bold text-sm">
+                              <Text className="text-danger dark:text-danger-night font-bold text-label">
                                 Cancel
                               </Text>
                             </TouchableOpacity>
                           </>
                         ) : (
-                          <TouchableOpacity
+                          <TouchableOpacity accessibilityRole="button"
                             onPress={() => handleCheckOut(b)}
-                            className="flex-1 bg-rose-500 py-3.5 rounded-xl items-center"
+                            className="flex-1 bg-dangerSurface dark:bg-dangerSurface-night py-3.5 rounded-control items-center"
                           >
-                            <Text className="text-white font-bold text-sm">
+                            <Text className="text-danger dark:text-danger-night font-bold text-label">
                               Check-Out &amp; Settle Escrow
                             </Text>
                           </TouchableOpacity>
@@ -646,10 +594,10 @@ export default function BookingsScreen() {
 
           {/* TAB 2: PENDING BOOKINGS */}
           {tab === 'pending' && (
-            <View className="space-y-4">
+            <View className="gap-4">
               {pendingList.length === 0 ? (
-                <View className="bg-[#1A2235]/60 p-8 rounded-3xl border border-gray-800 items-center">
-                  <Text className="text-gray-400 text-sm">
+                <View className="bg-surface dark:bg-surface-night p-8 rounded-panel border border-line dark:border-line-night items-center">
+                  <Text className="text-muted dark:text-muted-night text-label">
                     No pending requests awaiting approval.
                   </Text>
                 </View>
@@ -657,29 +605,29 @@ export default function BookingsScreen() {
                 pendingList.map((b) => (
                   <View
                     key={b._id}
-                    className="bg-[#1A2235] p-5 rounded-3xl border border-amber-500/30"
+                    className="bg-surface dark:bg-surface-night p-5 rounded-panel border border-line dark:border-line-night"
                   >
                     <View className="flex-row items-center justify-between mb-2">
-                      <Text className="text-amber-400 text-xs font-bold uppercase tracking-wider">
-                        ⏳ Awaiting Host Approval
+                      <Text className="text-warning dark:text-warning-night text-caption font-bold tracking-wider">
+                        Awaiting Host Approval
                       </Text>
-                      <Text className="text-white font-bold text-sm">
+                      <Text className="text-ink dark:text-ink-night font-bold text-label">
                         Rs. {b.total_fee}
                       </Text>
                     </View>
 
-                    <Text className="text-white text-base font-bold">
+                    <Text className="text-ink dark:text-ink-night text-base font-bold">
                       {b.spot_id?.street_address || 'Requested Driveway'}
                     </Text>
-                    <Text className="text-gray-400 text-xs mt-1">
+                    <Text className="text-muted dark:text-muted-night text-caption mt-1">
                       Rate: Rs. {b.spot_id?.hourly_rate || '150'}/hr
                     </Text>
 
-                    <View className="mt-4 bg-[#0B0F19] p-3 rounded-xl border border-gray-800 flex-row justify-between">
-                      <Text className="text-gray-400 text-xs">
+                    <View className="mt-4 bg-ground dark:bg-ground-night p-3 rounded-control border border-line dark:border-line-night flex-row justify-between">
+                      <Text className="text-muted dark:text-muted-night text-caption">
                         Requested At:
                       </Text>
-                      <Text className="text-gray-200 text-xs font-semibold">
+                      <Text className="text-muted dark:text-muted-night text-caption font-semibold">
                         {new Date(b.createdAt).toLocaleTimeString([], {
                           hour: '2-digit',
                           minute: '2-digit',
@@ -687,11 +635,11 @@ export default function BookingsScreen() {
                       </Text>
                     </View>
 
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       onPress={() => handleCancelBooking(b._id)}
-                      className="mt-3 bg-rose-500/15 py-2.5 rounded-xl items-center border border-rose-500/30"
+                      className="mt-3 bg-dangerSurface dark:bg-dangerSurface-night py-2.5 rounded-control items-center border border-line dark:border-line-night"
                     >
-                      <Text className="text-rose-400 font-bold text-xs">
+                      <Text className="text-danger dark:text-danger-night font-bold text-caption">
                         Cancel Request
                       </Text>
                     </TouchableOpacity>
@@ -703,46 +651,48 @@ export default function BookingsScreen() {
 
           {/* TAB 3: COMPLETED BOOKINGS */}
           {tab === 'completed' && (
-            <View className="space-y-4">
+            <View className="gap-4">
               {completedList.length === 0 ? (
-                <View className="bg-[#1A2235]/60 p-8 rounded-3xl border border-gray-800 items-center">
-                  <Text className="text-gray-400 text-sm">
+                <View className="bg-surface dark:bg-surface-night p-8 rounded-panel border border-line dark:border-line-night items-center">
+                  <Text className="text-muted dark:text-muted-night text-label">
                     No completed bookings yet.
                   </Text>
                 </View>
               ) : (
                 completedList.map((b) => (
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     key={b._id}
                     onPress={() => {
                       if (b.booking_status === 'Completed')
                         setSelectedInvoice(b);
                     }}
-                    activeOpacity={b.booking_status === 'Completed' ? 0.8 : 1}
-                    className="bg-[#1A2235] p-5 rounded-2xl border border-gray-800 active:border-[#10B981]/50"
+                    accessibilityLabel={b.booking_status === 'Completed' ? 'View parking receipt' : undefined}
+                    disabled={b.booking_status !== 'Completed'}
+                    activeOpacity={0.8}
+                    className="bg-surface dark:bg-surface-night p-5 rounded-panel border border-line dark:border-line-night active:border-outline dark:active:border-outline-night"
                   >
                     <View className="flex-row items-start justify-between">
                       <View className="flex-1 pr-3">
-                        <Text className="text-white font-bold text-sm">
+                        <Text className="text-ink dark:text-ink-night font-bold text-label">
                           {b.spot_id?.street_address || 'Parking Location'}
                         </Text>
-                        <Text className="text-gray-400 text-xs mt-1">
+                        <Text className="text-muted dark:text-muted-night text-caption mt-1">
                           {new Date(b.createdAt).toLocaleDateString()} •{' '}
                           {b.booking_status === 'Completed'
-                            ? b.payment_gateway || 'EasyPaisa'
+                            ? b.payment_gateway || 'Completed'
                             : b.booking_status}
                         </Text>
                         {b.booking_status === 'Completed' && (
-                          <Text className="text-[#10B981] text-[11px] font-semibold mt-2">
-                            🧾 View Digital Invoice
+                          <Text className="text-ink dark:text-ink-night text-caption font-semibold mt-2">
+                            View receipt and invoice
                           </Text>
                         )}
                         {!!b.review_comment && (
                           <Text
-                            className="text-gray-300 text-xs italic mt-1.5"
+                            className="text-muted dark:text-muted-night text-caption italic mt-1.5"
                             numberOfLines={2}
                           >
-                            "{b.review_comment}"
+                            {b.review_comment}
                           </Text>
                         )}
                       </View>
@@ -750,22 +700,18 @@ export default function BookingsScreen() {
                         <Text
                           className={`font-extrabold text-base ${
                             b.booking_status === 'Completed'
-                              ? 'text-[#10B981]'
-                              : 'text-gray-400'
+                              ? 'text-ink dark:text-ink-night'
+                              : 'text-muted dark:text-muted-night'
                           }`}
                         >
                           Rs. {b.total_fee}
                         </Text>
-                        {b.booking_status === 'Completed' ? (
+                        {b.booking_status === 'Completed' && !!b.rating && (
                           <View className="flex-row items-center gap-1 mt-1">
-                            <Text className="text-amber-400 text-xs font-bold">
-                              ★ {b.rating || 5}.0
+                            <Text className="text-warning dark:text-warning-night text-caption font-bold">
+                              {b.rating} / 5
                             </Text>
                           </View>
-                        ) : (
-                          <Text className="text-rose-400 text-[11px] font-bold mt-1">
-                            {b.booking_status}
-                          </Text>
                         )}
                       </View>
                     </View>
@@ -777,342 +723,286 @@ export default function BookingsScreen() {
         </ScrollView>
       </View>
 
+      <RoleDock role="Driver" current="bookings" />
+
       {/* 6. M-Wallet Escrow Authorization Modal (FR-14 / FR-15) */}
-      <Modal visible={!!payModalBooking} animationType="slide" transparent>
-        <View className="flex-1 justify-end bg-black/75">
-          <View className="bg-[#1A2235] p-6 rounded-t-3xl border-t border-gray-800">
-            <View className="flex-row justify-between items-center mb-4">
-              <View>
-                <Text className="text-xs uppercase tracking-wider text-amber-400 font-bold">
-                  Escrow Payment Gateway
-                </Text>
-                <Text className="text-white text-xl font-extrabold">
-                  Authorize M-Wallet Hold
-                </Text>
-              </View>
-              <TouchableOpacity onPress={() => setPayModalBooking(null)}>
-                <Text className="text-gray-400 text-lg font-bold">✕</Text>
-              </TouchableOpacity>
-            </View>
-
-            <View className="bg-[#0B0F19] p-4 rounded-2xl border border-gray-800 mb-4 flex-row justify-between items-center">
-              <View className="flex-1 pr-2">
-                <Text className="text-gray-400 text-xs">Parking Spot</Text>
-                <Text
-                  className="text-white text-sm font-bold"
-                  numberOfLines={1}
-                >
-                  {payModalBooking?.spot_id?.street_address}
-                </Text>
-              </View>
-              <View className="items-end">
-                <Text className="text-gray-400 text-xs">Escrow Amount</Text>
-                <Text className="text-[#10B981] text-xl font-extrabold">
-                  Rs. {payModalBooking?.total_fee}
-                </Text>
-              </View>
-            </View>
-
-            <Text className="text-gray-300 text-xs font-semibold uppercase mb-2">
-              Select Mobile Wallet
-            </Text>
-            <View className="flex-row gap-3 mb-4">
-              {(['JazzCash', 'EasyPaisa'] as PaymentGateway[]).map((gw) => (
-                <TouchableOpacity
-                  key={gw}
-                  onPress={() => setPayGateway(gw)}
-                  className={`flex-1 py-3 rounded-xl items-center border ${
-                    payGateway === gw
-                      ? 'border-[#10B981] bg-[#10B981]/15'
-                      : 'border-gray-800 bg-[#0B0F19]'
-                  }`}
-                >
-                  <Text
-                    className={`font-bold text-sm ${
-                      payGateway === gw ? 'text-[#10B981]' : 'text-gray-400'
-                    }`}
-                  >
-                    {gw}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <Text className="text-gray-400 text-xs mb-1">
-              {payGateway} Account Number
-            </Text>
-            <TextInput
-              value={walletNumber}
-              onChangeText={setWalletNumber}
-              placeholder="03001234567"
-              placeholderTextColor="#6B7280"
-              keyboardType="phone-pad"
-              className="bg-[#0B0F19] text-white px-4 py-3 rounded-xl border border-gray-800 mb-3"
-            />
-
-            <Text className="text-gray-400 text-xs mb-1">
-              Account M-PIN (4–5 digits)
-            </Text>
-            <TextInput
-              value={mpin}
-              onChangeText={setMpin}
-              placeholder="••••"
-              placeholderTextColor="#6B7280"
-              keyboardType="number-pad"
-              secureTextEntry
-              maxLength={5}
-              className="bg-[#0B0F19] text-white px-4 py-3 rounded-xl border border-gray-800 mb-4"
-            />
-
-            <Text className="text-gray-500 text-[11px] mb-4">
-              Funds are held securely in PeerPark Escrow and released to the
-              host only after you Check-Out.
-            </Text>
-
-            <TouchableOpacity
-              onPress={handleAuthorizeEscrow}
-              disabled={authorizingEscrow}
-              className="w-full bg-[#10B981] py-4 rounded-xl items-center"
+      <Sheet visible={!!payModalBooking} title="Authorize wallet payment" dismissible={!authorizingEscrow} onClose={() => setPayModalBooking(null)}>
+        <View className="bg-ground dark:bg-ground-night p-4 rounded-panel border border-line dark:border-line-night mb-4 flex-row justify-between items-center">
+          <View className="flex-1 pr-2">
+            <Text className="text-muted dark:text-muted-night text-caption">Parking Spot</Text>
+            <Text
+              className="text-ink dark:text-ink-night text-label font-bold"
+              numberOfLines={1}
             >
-              {authorizingEscrow ? (
-                <ActivityIndicator color="#0B0F19" />
-              ) : (
-                <Text className="text-[#0B0F19] font-extrabold text-base">
-                  Authorize &amp; Lock Escrow (Rs. {payModalBooking?.total_fee})
-                </Text>
-              )}
-            </TouchableOpacity>
+              {payModalBooking?.spot_id?.street_address}
+            </Text>
+          </View>
+          <View className="items-end">
+            <Text className="text-muted dark:text-muted-night text-caption">Escrow Amount</Text>
+            <Text className="text-ink dark:text-ink-night text-xl font-extrabold">
+              Rs. {payModalBooking?.total_fee}
+            </Text>
           </View>
         </View>
-      </Modal>
+
+        <Text className="text-muted dark:text-muted-night text-caption font-semibold mb-2">
+          Select Mobile Wallet
+        </Text>
+        <View className="flex-row gap-3 mb-4">
+          {(['JazzCash', 'EasyPaisa'] as PaymentGateway[]).map((gw) => (
+            <TouchableOpacity accessibilityRole="button"
+              key={gw}
+              onPress={() => setPayGateway(gw)}
+                  accessibilityState={{ selected: payGateway === gw }}
+              className={`flex-1 py-3 rounded-control items-center border ${
+                payGateway === gw
+                  ? 'border-outline dark:border-outline-night bg-recessed dark:bg-recessed-night'
+                  : 'border-line dark:border-line-night bg-ground dark:bg-ground-night'
+              }`}
+            >
+              <Text
+                className={`font-bold text-label ${
+                  payGateway === gw ? 'text-ink dark:text-ink-night' : 'text-muted dark:text-muted-night'
+                }`}
+              >
+                {gw}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        <View className="gap-3 mb-4">
+          <Field
+            label={`${payGateway} account number`}
+            value={walletNumber}
+            onChangeText={setWalletNumber}
+            placeholder="03XXXXXXXXX"
+            keyboardType="phone-pad"
+          />
+          <Field
+            label="Account M-PIN (4 to 5 digits)"
+            value={mpin}
+            onChangeText={setMpin}
+            keyboardType="number-pad"
+            secureTextEntry
+            maxLength={5}
+          />
+        </View>
+
+        <Text className="text-muted dark:text-muted-night text-caption mb-4">
+          Funds are held securely in PeerPark Escrow and released to the
+          host only after you Check-Out.
+        </Text>
+
+        <TouchableOpacity accessibilityRole="button"
+          onPress={handleAuthorizeEscrow}
+          disabled={authorizingEscrow}
+          className="w-full bg-brand py-4 rounded-control items-center disabled:opacity-50"
+        >
+          {authorizingEscrow ? (
+            <ActivityIndicator color={onBrand} />
+          ) : (
+            <Text className="text-onbrand font-extrabold text-base">
+              Authorize &amp; Lock Escrow (Rs. {payModalBooking?.total_fee})
+            </Text>
+          )}
+        </TouchableOpacity>
+      </Sheet>
 
       {/* 7. Checkout & Rating Modal */}
-      <Modal visible={showCheckoutModal} animationType="slide" transparent>
-        <View className="flex-1 justify-end bg-black/75">
-          <View className="bg-[#1A2235] p-6 rounded-t-3xl border-t border-gray-800">
-            <View className="items-center mb-4">
-              <View className="h-14 w-14 rounded-full bg-[#10B981]/20 items-center justify-center border border-[#10B981]/40 mb-2">
-                <Text className="text-2xl">✓</Text>
-              </View>
-              <Text className="text-white text-2xl font-extrabold">
-                Parking Complete
+      <Sheet visible={showCheckoutModal} title="Review checkout" dismissible={!processingPayment} onClose={() => setShowCheckoutModal(false)}>
+        <View className="bg-ground dark:bg-ground-night p-4 rounded-panel border border-line dark:border-line-night mb-5">
+          <Text className="text-ink dark:text-ink-night text-label font-semibold mb-3">
+            Escrow Settlement Summary
+          </Text>
+
+          <View className="flex-row justify-between mb-2">
+            <Text className="text-muted dark:text-muted-night text-caption">Hourly Rate</Text>
+            <Text className="text-muted dark:text-muted-night text-caption font-semibold">
+              Rs. {checkoutBooking?.spot_id?.hourly_rate || 150}/hr
+            </Text>
+          </View>
+
+          {(checkoutBooking?.overstay_fee ?? 0) > 0 && (
+            <View className="flex-row justify-between mb-2 bg-warningSurface dark:bg-warningSurface-night p-2 rounded-lg border border-line dark:border-line-night">
+              <Text className="text-warning dark:text-warning-night text-caption font-semibold">
+                Overstay ({checkoutBooking?.overstay_hours} hr @ Rs.
+                100/hr)
               </Text>
-              <Text className="text-gray-400 text-xs mt-1">
-                Review your final summary to release escrow payout.
+              <Text className="text-warning dark:text-warning-night text-caption font-bold">
+                + Rs. {checkoutBooking?.overstay_fee}
               </Text>
             </View>
+          )}
 
-            <View className="bg-[#0B0F19] p-4 rounded-2xl border border-gray-800 mb-5">
-              <Text className="text-gray-400 text-xs font-semibold uppercase mb-3">
-                Escrow Settlement Summary
-              </Text>
-
-              <View className="flex-row justify-between mb-2">
-                <Text className="text-gray-400 text-xs">Hourly Rate</Text>
-                <Text className="text-gray-200 text-xs font-semibold">
-                  Rs. {checkoutBooking?.spot_id?.hourly_rate || 150}/hr
-                </Text>
-              </View>
-
-              {(checkoutBooking?.overstay_fee ?? 0) > 0 && (
-                <View className="flex-row justify-between mb-2 bg-amber-500/10 p-2 rounded-lg border border-amber-500/30">
-                  <Text className="text-amber-400 text-xs font-semibold">
-                    ⚠️ Overstay ({checkoutBooking?.overstay_hours} hr @ Rs.
-                    100/hr)
-                  </Text>
-                  <Text className="text-amber-400 text-xs font-bold">
-                    + Rs. {checkoutBooking?.overstay_fee}
-                  </Text>
-                </View>
-              )}
-
-              <View className="flex-row justify-between pt-3 border-t border-gray-800 items-baseline">
-                <Text className="text-white font-bold text-sm">
-                  Final Settlement
-                </Text>
-                <Text className="text-[#10B981] font-extrabold text-2xl">
-                  Rs. {checkoutBooking?.total_fee || 0}
-                </Text>
-              </View>
-            </View>
-
-            <View className="items-center mb-5">
-              <Text className="text-gray-400 text-xs mb-2">
-                Rate your Host ({rating} Stars)
-              </Text>
-              <View className="flex-row gap-3">
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <TouchableOpacity key={star} onPress={() => setRating(star)}>
-                    <Text
-                      className={`text-2xl ${star <= rating ? 'text-amber-400' : 'text-gray-600'}`}
-                    >
-                      ★
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-
-            <TextInput
-              value={reviewComment}
-              onChangeText={setReviewComment}
-              placeholder="Optional feedback about the spot or host..."
-              placeholderTextColor="#6B7280"
-              multiline
-              maxLength={250}
-              className="bg-[#0B0F19] text-white text-xs p-3 rounded-xl border border-gray-800 mb-5"
-              style={{ minHeight: 64, textAlignVertical: 'top' }}
-            />
-
-            <TouchableOpacity
-              onPress={handleConfirmCheckout}
-              disabled={processingPayment}
-              className="w-full bg-[#10B981] py-4 rounded-xl items-center active:opacity-90"
-            >
-              {processingPayment ? (
-                <ActivityIndicator color="#0B0F19" />
-              ) : (
-                <Text className="text-[#0B0F19] font-extrabold text-base">
-                  Complete Check-Out &amp; Release Escrow
-                </Text>
-              )}
-            </TouchableOpacity>
+          <View className="flex-row justify-between pt-3 border-t border-line dark:border-line-night items-baseline">
+            <Text className="text-ink dark:text-ink-night font-bold text-label">
+              Final Settlement
+            </Text>
+            <Text className="text-ink dark:text-ink-night font-extrabold text-2xl">
+              Rs. {checkoutBooking?.total_fee || 0}
+            </Text>
           </View>
         </View>
-      </Modal>
+
+        <View className="items-center mb-5">
+          <Text className="text-muted dark:text-muted-night text-caption mb-2">
+            Rate your Host ({rating} Stars)
+          </Text>
+          <View className="flex-row gap-3">
+            {[1, 2, 3, 4, 5].map((star) => (
+              <TouchableOpacity accessibilityRole="button" key={star} accessibilityLabel={`Rate ${star} out of 5`} accessibilityState={{ selected: star === rating }} className="min-w-12 min-h-12 items-center justify-center" onPress={() => setRating(star)}>
+                <Text
+                  className={`text-2xl ${star <= rating ? 'text-warning dark:text-warning-night' : 'text-muted dark:text-muted-night'}`}
+                >
+                  ★
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+
+        <View className="mb-5">
+          <Field
+            label="Parking feedback (optional)"
+            value={reviewComment}
+            onChangeText={setReviewComment}
+            multiline
+            maxLength={250}
+            style={{ minHeight: 64, textAlignVertical: 'top' }}
+          />
+        </View>
+
+        <TouchableOpacity accessibilityRole="button"
+          onPress={handleConfirmCheckout}
+          disabled={processingPayment}
+          className="w-full bg-brand py-4 rounded-control items-center active:opacity-90 disabled:opacity-50"
+        >
+          {processingPayment ? (
+            <ActivityIndicator color={onBrand} />
+          ) : (
+            <Text className="text-onbrand font-extrabold text-base">
+              Complete Check-Out &amp; Release Escrow
+            </Text>
+          )}
+        </TouchableOpacity>
+      </Sheet>
 
       {/* 8. Official Digital Invoice Modal (FR-16) */}
-      <Modal visible={!!selectedInvoice} animationType="slide" transparent>
-        <View className="flex-1 justify-end bg-black/80">
-          <View className="bg-[#1A2235] p-6 rounded-t-3xl border-t border-gray-800 max-h-[90%]">
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <View className="items-center pb-4 border-b border-gray-800 mb-4">
-                <View className="flex-row items-center gap-2 mb-1">
-                  <View className="h-2.5 w-2.5 rounded-full bg-[#10B981]" />
-                  <Text className="text-xs uppercase tracking-widest text-[#10B981] font-extrabold">
-                    PeerPark Digital Invoice
-                  </Text>
-                </View>
-                <Text className="text-white text-xl font-bold">
-                  Official Session Receipt
-                </Text>
-                <Text className="text-gray-400 text-xs mt-1">
-                  Txn ID:{' '}
-                  {selectedInvoice?.transaction_id ||
-                    `INV-${selectedInvoice?._id.slice(-6).toUpperCase()}`}
-                </Text>
+      <Sheet visible={!!selectedInvoice} title="Parking receipt" dismissible={!exportingPdf} onClose={() => setSelectedInvoice(null)}>
+          <View className="items-center pb-4 border-b border-line dark:border-line-night mb-4">
+            <Text className="text-muted dark:text-muted-night text-caption mt-1">
+              Txn ID:{' '}
+              {selectedInvoice?.transaction_id ||
+                `INV-${selectedInvoice?._id.slice(-6).toUpperCase()}`}
+            </Text>
 
-                <View className="mt-2 bg-[#10B981]/20 px-3 py-1 rounded-full border border-[#10B981]/40 flex-row items-center gap-1.5">
-                  <Text className="text-[#10B981] text-[11px] font-extrabold">
-                    ✓ PAID &amp; ESCROW DISBURSED
-                  </Text>
-                </View>
-              </View>
-
-              <View className="bg-[#0B0F19] p-4 rounded-2xl border border-gray-800 mb-4 space-y-2">
-                <View className="flex-row justify-between">
-                  <Text className="text-gray-400 text-xs">Parking Space</Text>
-                  <Text
-                    className="text-white text-xs font-bold flex-1 text-right ml-2"
-                    numberOfLines={1}
-                  >
-                    {selectedInvoice?.spot_id?.street_address}
-                  </Text>
-                </View>
-
-                <View className="flex-row justify-between">
-                  <Text className="text-gray-400 text-xs">Host</Text>
-                  <Text className="text-gray-200 text-xs font-semibold">
-                    {selectedInvoice?.host_id?.full_name || 'Verified Resident'}
-                  </Text>
-                </View>
-
-                <View className="flex-row justify-between">
-                  <Text className="text-gray-400 text-xs">Date</Text>
-                  <Text className="text-gray-200 text-xs font-semibold">
-                    {selectedInvoice
-                      ? new Date(selectedInvoice.createdAt).toLocaleDateString()
-                      : ''}
-                  </Text>
-                </View>
-
-                <View className="flex-row justify-between">
-                  <Text className="text-gray-400 text-xs">Payment Method</Text>
-                  <Text className="text-[#10B981] text-xs font-bold">
-                    {selectedInvoice?.payment_gateway || 'EasyPaisa'} M-Wallet
-                  </Text>
-                </View>
-              </View>
-
-              <View className="bg-[#0B0F19] p-4 rounded-2xl border border-gray-800 mb-6">
-                <Text className="text-gray-400 text-xs font-semibold uppercase mb-3">
-                  Itemized Fee Breakdown
-                </Text>
-
-                <View className="flex-row justify-between mb-2">
-                  <Text className="text-gray-400 text-xs">Hourly Rate</Text>
-                  <Text className="text-gray-200 text-xs font-semibold">
-                    Rs. {selectedInvoice?.spot_id?.hourly_rate || 150}/hr
-                  </Text>
-                </View>
-
-                {(selectedInvoice?.overstay_fee ?? 0) > 0 ? (
-                  <View className="flex-row justify-between mb-2">
-                    <Text className="text-amber-400 text-xs">
-                      Overstay Penalty ({selectedInvoice?.overstay_hours} hr @
-                      Rs. 100/hr)
-                    </Text>
-                    <Text className="text-amber-400 text-xs font-bold">
-                      + Rs. {selectedInvoice?.overstay_fee}
-                    </Text>
-                  </View>
-                ) : (
-                  <View className="flex-row justify-between mb-2">
-                    <Text className="text-gray-400 text-xs">
-                      Overstay Surcharge
-                    </Text>
-                    <Text className="text-emerald-400 text-xs font-semibold">
-                      Rs. 0 (On Time)
-                    </Text>
-                  </View>
-                )}
-
-                <View className="flex-row justify-between pt-3 border-t border-gray-800 items-baseline">
-                  <Text className="text-white font-bold text-sm">
-                    Total Paid
-                  </Text>
-                  <Text className="text-[#10B981] font-extrabold text-2xl">
-                    Rs. {selectedInvoice?.total_fee}
-                  </Text>
-                </View>
-              </View>
-
-              <TouchableOpacity
-                onPress={handleDownloadInvoicePdf}
-                disabled={exportingPdf}
-                className="w-full bg-[#10B981] py-4 rounded-xl items-center active:opacity-90 mb-3"
-              >
-                {exportingPdf ? (
-                  <ActivityIndicator color="#0B0F19" />
-                ) : (
-                  <Text className="text-[#0B0F19] font-extrabold text-base">
-                    📄 Download / Share PDF Invoice
-                  </Text>
-                )}
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => setSelectedInvoice(null)}
-                className="w-full bg-[#0B0F19] py-3.5 rounded-xl items-center border border-gray-700 mb-4"
-              >
-                <Text className="text-gray-300 font-bold text-sm">
-                  Close Receipt
-                </Text>
-              </TouchableOpacity>
-            </ScrollView>
+            <View className="mt-2">
+              <StatusLabel label="Paid · Escrow disbursed" state="completed" />
+            </View>
           </View>
-        </View>
-      </Modal>
-    </View>
+
+          <View className="bg-ground dark:bg-ground-night p-4 rounded-panel border border-line dark:border-line-night mb-4 gap-2">
+            <View className="flex-row justify-between">
+              <Text className="text-muted dark:text-muted-night text-caption">Parking Space</Text>
+              <Text
+                className="text-ink dark:text-ink-night text-caption font-bold flex-1 text-right ml-2"
+                numberOfLines={1}
+              >
+                {selectedInvoice?.spot_id?.street_address}
+              </Text>
+            </View>
+
+            <View className="flex-row justify-between">
+              <Text className="text-muted dark:text-muted-night text-caption">Host</Text>
+              <Text className="text-muted dark:text-muted-night text-caption font-semibold">
+                {selectedInvoice?.host_id?.full_name || 'Verified Resident'}
+              </Text>
+            </View>
+
+            <View className="flex-row justify-between">
+              <Text className="text-muted dark:text-muted-night text-caption">Date</Text>
+              <Text className="text-muted dark:text-muted-night text-caption font-semibold">
+                {selectedInvoice
+                  ? new Date(selectedInvoice.createdAt).toLocaleDateString()
+                  : ''}
+              </Text>
+            </View>
+
+            <View className="flex-row justify-between">
+              <Text className="text-muted dark:text-muted-night text-caption">Payment Method</Text>
+              <Text className="text-ink dark:text-ink-night text-caption font-bold">
+                {selectedInvoice?.payment_gateway ? `${selectedInvoice.payment_gateway} M-Wallet` : 'Wallet'}
+              </Text>
+            </View>
+          </View>
+
+          <View className="bg-ground dark:bg-ground-night p-4 rounded-panel border border-line dark:border-line-night mb-6">
+            <Text className="text-muted dark:text-muted-night text-caption font-semibold mb-3">
+              Itemized Fee Breakdown
+            </Text>
+
+            <View className="flex-row justify-between mb-2">
+              <Text className="text-muted dark:text-muted-night text-caption">Hourly Rate</Text>
+              <Text className="text-muted dark:text-muted-night text-caption font-semibold">
+                Rs. {selectedInvoice?.spot_id?.hourly_rate || 150}/hr
+              </Text>
+            </View>
+
+            {(selectedInvoice?.overstay_fee ?? 0) > 0 ? (
+              <View className="flex-row justify-between mb-2">
+                <Text className="text-warning dark:text-warning-night text-caption">
+                  Overstay Penalty ({selectedInvoice?.overstay_hours} hr @
+                  Rs. 100/hr)
+                </Text>
+                <Text className="text-warning dark:text-warning-night text-caption font-bold">
+                  + Rs. {selectedInvoice?.overstay_fee}
+                </Text>
+              </View>
+            ) : (
+              <View className="flex-row justify-between mb-2">
+                <Text className="text-muted dark:text-muted-night text-caption">
+                  Overstay Surcharge
+                </Text>
+                <Text className="text-success dark:text-success-night text-caption font-semibold">
+                  Rs. 0 (On Time)
+                </Text>
+              </View>
+            )}
+
+            <View className="flex-row justify-between pt-3 border-t border-line dark:border-line-night items-baseline">
+              <Text className="text-ink dark:text-ink-night font-bold text-label">
+                Total Paid
+              </Text>
+              <Text className="text-ink dark:text-ink-night font-extrabold text-2xl">
+                Rs. {selectedInvoice?.total_fee}
+              </Text>
+            </View>
+          </View>
+
+          <TouchableOpacity accessibilityRole="button"
+            onPress={handleDownloadInvoicePdf}
+            disabled={exportingPdf}
+            className="w-full bg-brand py-4 rounded-control items-center active:opacity-90 mb-3 disabled:opacity-50"
+          >
+            {exportingPdf ? (
+              <ActivityIndicator color={onBrand} />
+            ) : (
+              <Text className="text-onbrand font-extrabold text-base">
+                Download / Share PDF Invoice
+              </Text>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity accessibilityRole="button"
+            onPress={() => setSelectedInvoice(null)}
+            className="w-full bg-ground dark:bg-ground-night py-3.5 rounded-control items-center border border-line dark:border-line-night mb-4"
+          >
+            <Text className="text-muted dark:text-muted-night font-bold text-label">
+              Close Receipt
+            </Text>
+          </TouchableOpacity>
+      </Sheet>
+    </Page>
   );
 }
