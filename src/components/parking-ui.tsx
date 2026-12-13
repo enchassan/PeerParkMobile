@@ -5,32 +5,51 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import { brand, motion, onBrand, radius, scrim, size, space, type } from '../constants/parking';
+import { activeDiscShadow, brand, motion, onBrand, radius, scrim, size, space, type } from '../constants/parking';
 import { useParkingTheme } from '../hooks/use-parking-theme';
 
-const icons = {
-  home: { ios: 'house', android: 'home', web: 'home' },
-  bookings: { ios: 'calendar', android: 'calendar_month', web: 'calendar_month' },
-  filters: { ios: 'slider.horizontal.3', android: 'tune', web: 'tune' },
-  profile: { ios: 'person.crop.circle', android: 'account_circle', web: 'account_circle' },
-  add: { ios: 'plus', android: 'add', web: 'add' },
+import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right';
+import CalendarRange from 'lucide-react-native/icons/calendar-range';
+import House from 'lucide-react-native/icons/house';
+import LogOut from 'lucide-react-native/icons/log-out';
+import MapPin from 'lucide-react-native/icons/map-pin';
+import Plus from 'lucide-react-native/icons/plus';
+import Search from 'lucide-react-native/icons/search';
+import SlidersHorizontal from 'lucide-react-native/icons/sliders-horizontal';
+import Star from 'lucide-react-native/icons/star';
+import UserRound from 'lucide-react-native/icons/user-round';
+
+const lucideIcons = {
+  home: House, bookings: CalendarRange, filters: SlidersHorizontal,
+  profile: UserRound, add: Plus, search: Search, pin: MapPin,
+  rating: Star, directions: ArrowUpRight, logout: LogOut,
+} as const;
+
+const nativeIcons = {
   close: { ios: 'xmark', android: 'close', web: 'close' },
   location: { ios: 'location', android: 'my_location', web: 'my_location' },
-  search: { ios: 'magnifyingglass', android: 'search', web: 'search' },
   route: { ios: 'arrow.triangle.turn.up.right.diamond', android: 'directions', web: 'directions' },
 } satisfies Record<string, SymbolViewProps['name']>;
 
+type ParkingIconName = keyof typeof lucideIcons | keyof typeof nativeIcons;
+
 export function ParkingIcon({ name, color, small = false }: {
-  name: keyof typeof icons;
+  name: ParkingIconName;
   color?: string;
   small?: boolean;
 }) {
   const colors = useParkingTheme();
   const dimension = small ? size.smallIcon : size.icon;
+  const tint = color ?? colors.ink;
+  if (name in lucideIcons) {
+    const Icon = lucideIcons[name as keyof typeof lucideIcons];
+    return <Icon size={dimension} color={tint} strokeWidth={1.75} accessible={false} aria-hidden />;
+  }
+
   return (
     <SymbolView
-      name={icons[name]}
-      tintColor={color ?? colors.ink}
+      name={nativeIcons[name as keyof typeof nativeIcons]}
+      tintColor={tint}
       size={dimension}
       style={{ width: dimension, height: dimension }}
       accessible={false}
@@ -133,13 +152,17 @@ function useReduceMotion() {
   return reduceMotion;
 }
 
-export function ParkingButton({ label, onPress, secondary, busy }: {
+export function ParkingButton({ label, onPress, secondary, busy, destructive, icon }: {
   label: string;
   onPress: () => void;
   secondary?: boolean;
   busy?: boolean;
+  destructive?: boolean;
+  icon?: ParkingIconName;
 }) {
   const colors = useParkingTheme();
+  const fill = destructive ? colors.dangerSurface : secondary ? colors.recessed : brand;
+  const ink = destructive ? colors.danger : secondary ? colors.ink : onBrand;
   const reduceMotion = useReduceMotion();
   const [scale] = useState(() => new Animated.Value(1));
   const animatePress = (toValue: number) => {
@@ -160,39 +183,48 @@ export function ParkingButton({ label, onPress, secondary, busy }: {
       style={[
         styles.button,
         {
-          backgroundColor: secondary ? colors.recessed : brand,
+          backgroundColor: fill,
           opacity: busy ? 0.55 : 1,
         },
       ]}
     >
       <Animated.View style={{ transform: [{ scale: reduceMotion ? 1 : scale }] }}>
         {busy
-          ? <ActivityIndicator color={secondary ? colors.ink : onBrand} />
-          : <Text style={[styles.buttonText, { color: secondary ? colors.ink : onBrand }]}>{label}</Text>}
+          ? <ActivityIndicator color={ink} />
+          : (
+            <View style={styles.buttonContent}>
+              {icon && <ParkingIcon name={icon} small color={ink} />}
+              <Text style={[styles.buttonText, { color: ink }]}>{label}</Text>
+            </View>
+          )}
       </Animated.View>
     </TouchableOpacity>
   );
 }
 
-export function IconButton({ icon, label, onPress, disabled }: {
-  icon: keyof typeof icons;
+export function IconButton({ icon, label, onPress, disabled, accent, busy }: {
+  icon: ParkingIconName;
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  accent?: boolean;
+  busy?: boolean;
 }) {
   const colors = useParkingTheme();
   return (
     <TouchableOpacity activeOpacity={0.72}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
+      accessibilityState={{ disabled: disabled || busy, busy }}
+      disabled={disabled || busy}
       onPress={onPress}
       style={[
-        styles.iconButton, { backgroundColor: colors.recessed, opacity: disabled ? 0.48 : 1 },
+        styles.iconButton, accent && activeDiscShadow,
+        { backgroundColor: accent ? brand : colors.recessed, opacity: disabled ? 0.48 : 1 },
       ]}
     >
-      <ParkingIcon name={icon} small />
+      {busy ? <ActivityIndicator color={accent ? onBrand : colors.ink} />
+        : <ParkingIcon name={icon} small={!accent} color={accent ? onBrand : colors.ink} />}
     </TouchableOpacity>
   );
 }
@@ -262,7 +294,8 @@ const styles = StyleSheet.create({
     minHeight: size.touch, paddingHorizontal: space.lg, paddingVertical: space.sm,
     borderRadius: radius.control, justifyContent: 'center', alignItems: 'center',
   },
-  buttonText: { ...type.label, fontWeight: '700', textAlign: 'center' },
+  buttonContent: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm },
+  buttonText: { flexShrink: 1, ...type.label, fontWeight: '700', textAlign: 'center' },
   iconButton: {
     width: size.touch, height: size.touch, borderRadius: radius.round,
     alignItems: 'center', justifyContent: 'center',

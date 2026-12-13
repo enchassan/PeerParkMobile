@@ -1,4 +1,4 @@
-import { Easing, StyleSheet } from 'react-native';
+import { Easing, Platform, StyleSheet, type ViewStyle } from 'react-native';
 import palette from './parking-palette.json';
 
 export const { brand, onBrand, scrim, route } = palette;
@@ -20,3 +20,14 @@ export const floatingShadow = {
   shadowRadius: 9,
   elevation: 4,
 };
+
+export const activeDiscShadow = Platform.select<ViewStyle>({
+  android: { elevation: 3, shadowColor: onBrand },
+  web: { boxShadow: '0 2px 4px rgba(23, 24, 21, 0.22)' },
+  default: {
+    shadowColor: onBrand,
+    shadowOffset: { width: 0, height: 2 },
+    shadowRadius: 2,
+    shadowOpacity: 0.22,
+  },
+});

@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
-import { TouchableOpacity, StyleSheet, Text, View } from 'react-native';
+import { TouchableOpacity, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { brand, floatingShadow, onBrand, radius, size, space, type } from '../constants/parking';
+import { activeDiscShadow, brand, floatingShadow, onBrand, radius, size, space } from '../constants/parking';
 import { useParkingTheme } from '../hooks/use-parking-theme';
 import { useParkingFilters } from './parking-filters';
 import { ParkingIcon } from './parking-ui';
@@ -50,15 +50,11 @@ export function RoleDock({ role, current, onAdd }: {
               accessibilityRole={action ? 'button' : 'tab'}
               accessibilityLabel={labels[item]}
               accessibilityState={action ? undefined : { selected }}
+              aria-selected={action ? undefined : selected}
               onPress={() => { if (!selected) activate(item); }}
-              style={styles.item}
+              style={[styles.disk, selected && activeDiscShadow, { backgroundColor: selected ? brand : colors.recessed }]}
             >
-              <View style={[styles.disk, { backgroundColor: selected ? brand : colors.recessed }]}>
-                <ParkingIcon name={item} color={selected ? onBrand : colors.ink} small />
-              </View>
-              <Text style={[styles.label, { color: colors.ink, fontWeight: selected ? '700' : '500' }]}>
-                {labels[item]}
-              </Text>
+              <ParkingIcon name={item} color={selected ? onBrand : colors.ink} />
             </TouchableOpacity>
           );
         })}
@@ -70,13 +66,11 @@ export function RoleDock({ role, current, onAdd }: {
 const styles = StyleSheet.create({
   inset: { paddingTop: space.sm, paddingHorizontal: space.md, alignItems: 'center' },
   dock: {
-    ...floatingShadow, flexDirection: 'row', padding: space.xs, borderRadius: radius.sheet,
-    borderWidth: size.line, gap: space.xs, maxWidth: 336, width: '100%',
+    ...floatingShadow, flexDirection: 'row', padding: space.xs, borderRadius: radius.round,
+    borderWidth: size.line, gap: space.xs,
   },
-  item: {
-    flex: 1, alignItems: 'center', gap: space.xxs,
-    minHeight: size.touch, paddingVertical: space.xxs,
+  disk: {
+    width: size.touch, height: size.touch, borderRadius: radius.round,
+    alignItems: 'center', justifyContent: 'center',
   },
-  disk: { width: 40, height: 40, borderRadius: radius.round, alignItems: 'center', justifyContent: 'center' },
-  label: { ...type.caption, textAlign: 'center' },
 });

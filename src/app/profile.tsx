@@ -147,7 +147,7 @@ export default function ProfileScreen() {
                 autoComplete="new-password" secureTextEntry />
             </View>
             <ParkingButton label="Save changes" onPress={handleSaveProfile} busy={saving} />
-            <ParkingButton label="Sign out" onPress={handleLogout} secondary />
+            <ParkingButton label="Sign out" onPress={handleLogout} destructive icon="logout" />
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

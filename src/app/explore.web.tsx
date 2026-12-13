@@ -11,16 +11,14 @@ import { useRouter } from 'expo-router';
 import api from '../services/api';
 import { useParkingFilters } from '../components/parking-filters';
 import { Field, Page, PageHeader, ParkingButton, Sheet } from '../components/parking-ui';
+import { BookingDuration, BookingEstimate, ParkingSpotPhotos, ParkingSpotSummary, type ParkingSpotSummaryData } from '../components/parking-spot-details';
 import { RoleDock } from '../components/role-dock';
 import { radius, size, space, type } from '../constants/parking';
 import { useParkingTheme } from '../hooks/use-parking-theme';
 
 
-interface ParkingSpot {
+interface ParkingSpot extends ParkingSpotSummaryData {
   _id: string;
-  street_address: string;
-  hourly_rate: number;
-  spot_status: string;
   is_active: boolean;
   location: {
     coordinates: [number, number]; // [lng, lat]
@@ -157,25 +155,10 @@ export default function ExploreWebScreen() {
       <Sheet title="Request parking" visible={!!selectedSpot} dismissible={!bookingSubmitting} onClose={() => setSelectedSpot(null)}>
         {selectedSpot && (
           <View style={styles.result}>
-            <Text style={[styles.heading, { color: colors.ink }]}>{selectedSpot.street_address}</Text>
-            <Text style={[type.label, { color: colors.muted }]}>Rs. {selectedSpot.hourly_rate} per hour</Text>
-            <View style={styles.spot}>
-              <Text style={[styles.label, { color: colors.ink }]}>Duration</Text>
-              <View style={styles.counter}>
-                <Pressable accessibilityRole="button" accessibilityLabel="Decrease duration"
-                  onPress={() => setBookingHours((current) => Math.max(1, current - 1))}
-                  style={[styles.step, { backgroundColor: colors.recessed }]}>
-                  <Text style={[styles.heading, { color: colors.ink }]}>−</Text>
-                </Pressable>
-                <Text style={[styles.label, { color: colors.ink }]}>{bookingHours} hr</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel="Increase duration"
-                  onPress={() => setBookingHours((current) => Math.min(12, current + 1))}
-                  style={[styles.step, { backgroundColor: colors.recessed }]}>
-                  <Text style={[styles.heading, { color: colors.ink }]}>+</Text>
-                </Pressable>
-              </View>
-            </View>
-            <Text style={[styles.heading, { color: colors.ink }]}>Total Rs. {selectedSpot.hourly_rate * bookingHours}</Text>
+            <ParkingSpotPhotos key={selectedSpot._id} images={selectedSpot.spot_images} height={144} />
+            <ParkingSpotSummary spot={selectedSpot} />
+            <BookingDuration hours={bookingHours} onChange={setBookingHours} />
+            <BookingEstimate total={selectedSpot.hourly_rate * bookingHours} />
             <ParkingButton label="Request booking" onPress={handleBookSpot} busy={bookingSubmitting} />
           </View>
         )}
@@ -197,9 +180,4 @@ const styles = StyleSheet.create({
   },
   spotText: { flex: 1, gap: space.xs },
   price: { alignItems: 'flex-end' },
-  counter: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  step: {
-    width: size.touch, height: size.touch, borderRadius: radius.control,
-    justifyContent: 'center', alignItems: 'center',
-  },
 });

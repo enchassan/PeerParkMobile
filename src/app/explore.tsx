@@ -4,21 +4,21 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  ActivityIndicator,
+  BackHandler,
   Alert,
   StyleSheet,
-  Image,
   ScrollView,
   useWindowDimensions,
 } from 'react-native';
 import MapView, { Marker, UrlTile, Polyline, Region } from 'react-native-maps';
 import * as Location from 'expo-location';
-import { useRouter } from 'expo-router';
+import { useNavigation, useRouter } from 'expo-router';
 import axios from 'axios';
 import api from '../services/api';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useParkingFilters } from '../components/parking-filters';
-import { IconButton, LoadingPage, ParkingButton, ParkingIcon } from '../components/parking-ui';
+import { IconButton, LoadingPage, ParkingButton, ParkingIcon, StatusLabel } from '../components/parking-ui';
+import { BookingDuration, BookingEstimate, ParkingSpotPhotos, ParkingSpotSummary, type ParkingSpotSummaryData } from '../components/parking-spot-details';
 import { RoleDock } from '../components/role-dock';
 import { brand, floatingShadow, onBrand, radius, route, size, space, type } from '../constants/parking';
 import { useParkingTheme } from '../hooks/use-parking-theme';
@@ -30,20 +30,14 @@ interface Host {
   email: string;
 }
 
-interface ParkingSpot {
+interface ParkingSpot extends ParkingSpotSummaryData {
   _id: string;
-  street_address: string;
   special_instructions?: string;
-  hourly_rate: number;
-  spot_status: string;
   is_active: boolean;
-  host_rating?: number | null;
-  host_review_count?: number;
   location: {
     coordinates: [number, number]; // [longitude, latitude]
   };
   host_id?: Host;
-  spot_images?: string[];
   availability?: { days: string[]; start_hour: number; end_hour: number };
 }
 
@@ -52,8 +46,32 @@ interface RouteMeta {
   durationMins: number;
 }
 
+function getReservationTimes(now: number, arrivalOffsetHours: number, bookingHours: number) {
+  const startMs =
+    now +
+    arrivalOffsetHours * 60 * 60 * 1000 +
+    (arrivalOffsetHours === 0 ? 10 * 60 * 1000 : 0);
+  const start = new Date(startMs);
+  const end = new Date(start.getTime() + bookingHours * 60 * 60 * 1000);
+
+  const formatTime = (d: Date) =>
+    d.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+
+  return {
+    start,
+    end,
+    startTimeStr: formatTime(start),
+    endTimeStr: formatTime(end),
+  };
+}
+
 export default function ExploreScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
   const colors = useParkingTheme();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -87,6 +105,8 @@ export default function ExploreScreen() {
   const [spotError, setSpotError] = useState(false);
   const [spots, setSpots] = useState<ParkingSpot[]>([]);
   const [selectedSpot, setSelectedSpot] = useState<ParkingSpot | null>(null);
+  const [bookingOpen, setBookingOpen] = useState(false);
+  const panelHeight = useRef(0);
 
   // Spot Availability Schedule State
   const [spotAvailability, setSpotAvailability] = useState<{
@@ -108,30 +128,6 @@ export default function ExploreScreen() {
   const [bookingHours, setBookingHours] = useState<number>(2);
   const [previewAt, setPreviewAt] = useState(Date.now);
   const [bookingSubmitting, setBookingSubmitting] = useState(false);
-
-  // Helper to format arrival and departure times
-  const getReservationTimes = (now: number) => {
-    const startMs =
-      now +
-      arrivalOffsetHours * 60 * 60 * 1000 +
-      (arrivalOffsetHours === 0 ? 10 * 60 * 1000 : 0);
-    const start = new Date(startMs);
-    const end = new Date(start.getTime() + bookingHours * 60 * 60 * 1000);
-
-    const formatTime = (d: Date) =>
-      d.toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true,
-      });
-
-    return {
-      start,
-      end,
-      startTimeStr: formatTime(start),
-      endTimeStr: formatTime(end),
-    };
-  };
 
   // 2. Query Nearby Spots from Backend
   const fetchNearbySpots = useCallback(async (
@@ -206,6 +202,22 @@ export default function ExploreScreen() {
     }
   };
 
+  const closeSpot = () => {
+    panelHeight.current = 0;
+    setBookingOpen(false);
+    setSelectedSpot(null);
+  };
+
+  useEffect(() => {
+    if (!bookingOpen) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!navigation.isFocused()) return false;
+      if (!bookingSubmitting) setBookingOpen(false);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [bookingOpen, bookingSubmitting, navigation]);
+
   // 4. OSRM Route Calculation (FR-07)
   const fetchDrivingRoute = async (spot: ParkingSpot) => {
     const request = ++routeRequest.current;
@@ -236,8 +248,14 @@ export default function ExploreScreen() {
           durationMins: Math.max(1, Math.round(route.duration / 60)),
         });
 
+        const top = insets.top + size.touch * 2 + space.lg;
+        const dock = size.touch + space.xs * 2 + space.sm + Math.max(insets.bottom, space.sm);
+        const bottom = Math.min((panelHeight.current || height * 0.42) + dock, height - top - size.touch);
         mapRef.current?.fitToCoordinates(points, {
-          edgePadding: { top: insets.top + 108, right: 42, bottom: Math.min(320, height * 0.42), left: 42 },
+          edgePadding: {
+            top, bottom: Math.max(insets.bottom, bottom),
+            left: insets.left + space.xl, right: insets.right + space.xl,
+          },
           animated: true,
         });
       }
@@ -304,12 +322,12 @@ export default function ExploreScreen() {
   };
 
   // 7. Submit Booking with Selected Arrival Slot
-  const handleBookSpot = async () => {
+  const handleBookSpot = async (now: number) => {
     if (!selectedSpot) return;
 
     setBookingSubmitting(true);
     try {
-      const { start, end, startTimeStr, endTimeStr } = getReservationTimes(Date.now());
+      const { start, end, startTimeStr, endTimeStr } = getReservationTimes(now, arrivalOffsetHours, bookingHours);
 
       await api.post('/bookings/request', {
         spot_id: selectedSpot._id,
@@ -324,14 +342,14 @@ export default function ExploreScreen() {
           {
             text: 'View in My Bookings',
             onPress: () => {
-              setSelectedSpot(null);
+              closeSpot();
               clearRoute();
               router.push({ pathname: '/bookings', params: { tab: 'pending' } });
             },
           },
           {
             text: 'Stay on Map',
-            onPress: () => setSelectedSpot(null),
+            onPress: closeSpot,
             style: 'cancel',
           },
         ],
@@ -348,7 +366,8 @@ export default function ExploreScreen() {
   };
 
   // 8. Sign Out
-  const reservation = getReservationTimes(previewAt);
+  const reservation = getReservationTimes(previewAt, arrivalOffsetHours, bookingHours);
+  const hasPhotos = selectedSpot?.spot_images?.some(Boolean);
 
   if (loading) return <LoadingPage label="Finding parking near you" />;
 
@@ -360,7 +379,7 @@ export default function ExploreScreen() {
         initialRegion={mapRegion}
         showsUserLocation
         showsMyLocationButton={false}
-        onPress={() => setSelectedSpot(null)}
+        onPress={closeSpot}
         mapPadding={{ top: insets.top, bottom: insets.bottom, left: insets.left, right: insets.right }}
       >
         <UrlTile
@@ -383,6 +402,8 @@ export default function ExploreScreen() {
               accessibilityLabel={`${spot.street_address}, Rs. ${spot.hourly_rate} per hour`}
               onPress={(event) => {
                 event.stopPropagation();
+                setBookingOpen(false);
+                clearRoute();
                 setSelectedSpot(spot);
                 setPreviewAt(Date.now());
                 loadSpotSchedule(spot._id);
@@ -402,10 +423,11 @@ export default function ExploreScreen() {
         })}
       </MapView>
 
-      <View pointerEvents="box-none" style={[styles.overlay, { paddingTop: insets.top + space.sm }]}>
-        <View style={[styles.searchPanel, { backgroundColor: colors.surface, borderColor: colors.line }]}>
+      <View pointerEvents="box-none" style={[styles.overlay, {
+        paddingTop: insets.top + space.sm, paddingLeft: insets.left, paddingRight: insets.right,
+      }]}>
+        <View style={[styles.searchPanel, { backgroundColor: colors.surface }]}>
           <View style={styles.searchRow}>
-            <ParkingIcon name="search" color={colors.muted} />
             <TextInput
               accessibilityLabel="Search for parking in Lahore"
               style={[styles.searchInput, { color: colors.ink }]}
@@ -416,13 +438,7 @@ export default function ExploreScreen() {
               onSubmitEditing={handleAddressSearch}
               returnKeyType="search"
             />
-            {searching ? (
-              <ActivityIndicator color={colors.ink} accessibilityLabel="Searching" />
-            ) : (
-              <TouchableOpacity activeOpacity={0.72} accessibilityRole="button" onPress={handleAddressSearch} style={styles.searchButton}>
-                <Text style={[styles.label, { color: colors.ink }]}>Search</Text>
-              </TouchableOpacity>
-            )}
+            <IconButton icon="search" label="Search" onPress={handleAddressSearch} accent busy={searching} />
           </View>
           <View style={[styles.resultRow, { borderColor: colors.line }]}>
             {routeMeta && <ParkingIcon name="route" small color={colors.info} />}
@@ -452,92 +468,107 @@ export default function ExploreScreen() {
         </View>
 
         {selectedSpot && (
-          <View style={[styles.detailPanel, { backgroundColor: colors.surface, borderColor: colors.line }]}>
-            <View style={styles.spotHeader}>
-              <View style={styles.spotTitle}>
-                <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.ink }]} numberOfLines={2}>
-                  {selectedSpot.street_address}
+          <View
+            onLayout={(event) => { panelHeight.current = event.nativeEvent.layout.height; }}
+            style={[
+              styles.detailPanel,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.line,
+                maxHeight: height * (bookingOpen ? 0.58 : 0.48),
+              },
+            ]}
+          >
+            {bookingOpen && (
+              <View style={styles.bookingHeader}>
+                <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.ink }]}>
+                  Request parking
                 </Text>
-                <Text style={[type.caption, { color: colors.muted }]} numberOfLines={2}>
-                  {selectedSpot.host_id?.full_name || 'Parking host'}
-                </Text>
+                <IconButton icon="close" label="Back to parking details" disabled={bookingSubmitting}
+                  onPress={() => setBookingOpen(false)} />
               </View>
-              <IconButton icon="close" label="Close parking details" onPress={() => setSelectedSpot(null)} />
-            </View>
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.details}>
-              {!!selectedSpot.spot_images?.length && (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photoRow}>
-                  {selectedSpot.spot_images.map((url, index) => (
-                    <Image key={`${url}-${index}`} accessibilityLabel={`Parking space photo ${index + 1}`}
-                      source={{ uri: url }} style={styles.photo} resizeMode="cover" />
-                  ))}
-                </ScrollView>
-              )}
-              <View style={styles.spaceFacts}>
-                <Text style={[styles.label, { color: colors.ink }]}>Rs. {selectedSpot.hourly_rate} / hr</Text>
-                <Text style={[type.caption, { color: colors.muted }]}>
-                  {selectedSpot.host_rating
-                    ? `${selectedSpot.host_rating} / 5 · ${selectedSpot.host_review_count ?? 0} reviews`
-                    : 'No host reviews yet'}
-                </Text>
-              </View>
-              {!!selectedSpot.special_instructions && (
-                <Text style={[type.label, { color: colors.muted }]}>{selectedSpot.special_instructions}</Text>
-              )}
-              {loadingSchedule ? (
-                <ActivityIndicator style={styles.availability} color={colors.ink} accessibilityLabel="Checking availability" />
-              ) : (
-                <Text style={[styles.label, {
-                  color: !spotAvailability ? colors.muted : spotAvailability.isOccupied ? colors.warning : colors.success,
-                }]}>
-                  {spotAvailability
-                    ? spotAvailability.badgeText.replace(/^[^\p{L}\p{N}]+/u, '')
-                    : 'Live availability unavailable'}
-                  {spotAvailability?.nextFreeTime ? ` · ${spotAvailability.nextFreeTime}` : ''}
-                </Text>
-              )}
-
-              <View style={[styles.bookingGroup, { borderColor: colors.line }]}>
-                <Text style={[styles.label, { color: colors.ink }]}>Arrival</Text>
-                <View accessibilityRole="radiogroup" accessibilityLabel="Arrival time" style={styles.arrivals}>
-                  {arrivals.map(({ label, offset }) => {
-                    const selected = arrivalOffsetHours === offset;
-                    return (
-                      <TouchableOpacity activeOpacity={0.72} key={offset} accessibilityRole="radio" accessibilityState={{ checked: selected }}
-                        onPress={() => { setArrivalOffsetHours(offset); setPreviewAt(Date.now()); }}
-                        style={[styles.arrival, {
-                          backgroundColor: selected ? brand : colors.recessed,
-                        }]}>
-                        <Text style={[styles.caption, { color: selected ? onBrand : colors.ink }]}>{label}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-                <View style={styles.spaceFacts}>
-                  <Text style={[styles.label, { color: colors.ink }]}>Duration</Text>
-                  <View style={styles.counter}>
-                    <DurationButton label="Decrease duration" symbol="−" disabled={bookingHours <= 1}
-                      onPress={() => { setBookingHours((current) => Math.max(1, current - 1)); setPreviewAt(Date.now()); }} />
-                    <Text style={[styles.label, { color: colors.ink }]}>{bookingHours} hr</Text>
-                    <DurationButton label="Increase duration" symbol="+" disabled={bookingHours >= 12}
-                      onPress={() => { setBookingHours((current) => Math.min(12, current + 1)); setPreviewAt(Date.now()); }} />
+            )}
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.details}
+              style={styles.detailScroll}
+              nestedScrollEnabled
+            >
+              {!bookingOpen && hasPhotos && (
+                <View>
+                  <ParkingSpotPhotos key={selectedSpot._id} images={selectedSpot.spot_images}
+                    height={Math.min(148, height * 0.17)} />
+                  <View style={styles.photoAction}>
+                    <IconButton icon="close" label="Close parking details" onPress={closeSpot} />
                   </View>
                 </View>
-                <View style={styles.spaceFacts}>
-                  <Text style={[type.caption, { color: colors.muted }]}>
-                    {reservation.startTimeStr} to {reservation.endTimeStr}
-                  </Text>
-                  <Text style={[styles.label, { color: colors.ink }]}>
-                    Rs. {selectedSpot.hourly_rate * bookingHours}
-                  </Text>
+              )}
+              <ParkingSpotSummary
+                spot={selectedSpot}
+                compact={bookingOpen}
+                action={!bookingOpen && !hasPhotos
+                  ? <IconButton icon="close" label="Close parking details" onPress={closeSpot} />
+                  : undefined}
+              />
+              {loadingSchedule ? (
+                <Text accessibilityLiveRegion="polite" style={[type.caption, { color: colors.muted }]}>
+                  Checking availability…
+                </Text>
+              ) : (
+                <StatusLabel
+                  state={!spotAvailability ? 'disabled' : spotAvailability.isOccupied ? 'warning' : 'success'}
+                  label={spotAvailability
+                    ? [spotAvailability.badgeText.replace(/^[^\p{L}\p{N}]+/u, ''), spotAvailability.nextFreeTime]
+                        .filter(Boolean).join(' · ')
+                    : 'Live availability unavailable'}
+                />
+              )}
+
+              {bookingOpen ? (
+                <View style={[styles.bookingGroup, { borderColor: colors.line }]}>
+                  <Text style={[styles.label, { color: colors.ink }]}>Arrival</Text>
+                  <View accessibilityRole="radiogroup" accessibilityLabel="Arrival time" style={styles.arrivals}>
+                    {arrivals.map(({ label, offset }) => {
+                      const selected = arrivalOffsetHours === offset;
+                      return (
+                        <TouchableOpacity key={offset} activeOpacity={0.72} accessibilityRole="radio"
+                          accessibilityState={{ checked: selected }}
+                          onPress={() => { setArrivalOffsetHours(offset); setPreviewAt(Date.now()); }}
+                          style={[styles.arrival, { backgroundColor: selected ? brand : colors.recessed }]}>
+                          <Text style={[styles.caption, { color: selected ? onBrand : colors.ink }]}>{label}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  <BookingDuration hours={bookingHours} onChange={(hours) => {
+                    setBookingHours(hours);
+                    setPreviewAt(Date.now());
+                  }} />
+                  <BookingEstimate total={selectedSpot.hourly_rate * bookingHours}
+                    window={`${reservation.startTimeStr} to ${reservation.endTimeStr}`} />
                 </View>
-              </View>
+              ) : !!selectedSpot.special_instructions && (
+                <View style={[styles.bookingGroup, { borderColor: colors.line }]}>
+                  <Text style={[styles.label, { color: colors.ink }]}>Parking instructions</Text>
+                  <Text style={[type.label, { color: colors.muted }]}>{selectedSpot.special_instructions}</Text>
+                </View>
+              )}
             </ScrollView>
             <View style={[styles.sheetActions, { borderColor: colors.line }]}>
-              <ParkingButton label="Route" secondary onPress={() => fetchDrivingRoute(selectedSpot)} busy={fetchingRoute} />
               <View style={styles.primaryAction}>
-                <ParkingButton label="Request booking" onPress={handleBookSpot} busy={bookingSubmitting} />
+                {bookingOpen ? (
+                  <ParkingButton label="Request booking" onPress={() => { void handleBookSpot(Date.now()); }} busy={bookingSubmitting} />
+                ) : (
+                  <ParkingButton label="Book this spot" onPress={() => {
+                    setPreviewAt(Date.now());
+                    setBookingOpen(true);
+                  }} />
+                )}
               </View>
+              {!bookingOpen && (
+                <IconButton icon="directions" label="Show driving route" busy={fetchingRoute}
+                  onPress={() => fetchDrivingRoute(selectedSpot)} />
+              )}
             </View>
           </View>
         )}
@@ -554,34 +585,19 @@ const arrivals = [
   { label: 'In 4 hrs', offset: 4 },
 ];
 
-function DurationButton({ label, symbol, onPress, disabled }: {
-  label: string; symbol: string; onPress: () => void; disabled: boolean;
-}) {
-  const colors = useParkingTheme();
-  return (
-    <TouchableOpacity activeOpacity={0.72} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }}
-      disabled={disabled} onPress={onPress}
-      style={[styles.step, {
-        backgroundColor: colors.recessed, opacity: disabled ? 0.48 : 1,
-      }]}>
-      <Text style={[styles.sectionTitle, { color: colors.ink }]}>{symbol}</Text>
-    </TouchableOpacity>
-  );
-}
-
 const styles = StyleSheet.create({
   container: { flex: 1 },
   overlay: { ...StyleSheet.absoluteFill },
   searchPanel: {
-    ...floatingShadow, marginHorizontal: space.lg, paddingHorizontal: space.md,
-    borderRadius: radius.panel, borderWidth: size.line, maxWidth: 480,
+    marginHorizontal: space.lg, paddingHorizontal: space.sm,
+    borderRadius: radius.panel, maxWidth: 480,
   },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  searchInput: { ...type.label, flex: 1, minHeight: size.touch },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.xs },
+  searchInput: { ...type.label, flex: 1, minHeight: size.touch, paddingLeft: space.sm },
   searchButton: { minHeight: size.touch, justifyContent: 'center', paddingHorizontal: space.xs },
   resultRow: {
     minHeight: 36, borderTopWidth: size.line, flexDirection: 'row', alignItems: 'center', gap: space.sm,
-    paddingVertical: space.xxs,
+    paddingVertical: space.xxs, paddingHorizontal: space.sm,
   },
   resultText: { ...type.caption, flex: 1 },
   label: { ...type.label, fontWeight: '700' },
@@ -591,28 +607,26 @@ const styles = StyleSheet.create({
   mapControls: { flex: 1, justifyContent: 'flex-end', alignItems: 'flex-end', padding: space.md },
   locationButton: { ...floatingShadow, borderRadius: radius.round },
   detailPanel: {
-    maxHeight: '52%', maxWidth: 560, width: '94%', alignSelf: 'center',
+    maxWidth: 560, width: '94%', alignSelf: 'center',
     borderRadius: radius.sheet, borderWidth: size.line, ...floatingShadow,
   },
-  spotHeader: {
-    flexDirection: 'row', alignItems: 'center', gap: space.sm,
-    paddingTop: space.md, paddingHorizontal: space.lg, paddingBottom: space.sm,
+  bookingHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm,
+    paddingHorizontal: space.md, paddingTop: space.sm,
   },
-  spotTitle: { flex: 1, gap: space.xxs },
-  sectionTitle: { fontSize: 18, lineHeight: 23, fontWeight: '700' },
-  details: { gap: space.md, paddingHorizontal: space.lg, paddingBottom: space.md },
-  photoRow: { gap: space.sm },
-  photo: { width: 144, height: 84, borderRadius: radius.control },
-  availability: { alignSelf: 'flex-start' },
-  bookingGroup: { borderTopWidth: size.line, paddingTop: space.md, gap: space.md },
-  spaceFacts: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: space.sm },
+  sectionTitle: { ...type.body, fontSize: 20, lineHeight: 25, fontWeight: '700', flex: 1 },
+  detailScroll: { flexGrow: 0, flexShrink: 1 },
+  details: { gap: space.sm, padding: space.md },
+  photoAction: { position: 'absolute', top: space.sm, right: space.sm },
+  bookingGroup: { borderTopWidth: size.line, paddingTop: space.md, gap: space.sm },
   arrivals: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
   arrival: {
     flexGrow: 1, minHeight: size.touch, paddingHorizontal: space.sm,
     justifyContent: 'center', alignItems: 'center', borderRadius: radius.control,
   },
-  counter: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  step: { height: size.touch, width: size.touch, borderRadius: radius.control, justifyContent: 'center', alignItems: 'center' },
-  sheetActions: { flexDirection: 'row', gap: space.sm, padding: space.md, borderTopWidth: size.line },
+  sheetActions: {
+    flexDirection: 'row', alignItems: 'center', gap: space.sm,
+    paddingHorizontal: space.md, paddingVertical: space.sm, borderTopWidth: size.line,
+  },
   primaryAction: { flex: 1 },
 });
